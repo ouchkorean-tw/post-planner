@@ -1,0 +1,24 @@
+const {chromium,devices}=require('playwright');const SP=process.argv[2];
+(async()=>{const b=await chromium.launch();const ok=(n,c,x='')=>console.log((c?'PASS ':'FAIL ')+n+(c?'':' '+x));
+try{const c=await b.newContext({...devices['iPhone 13'],defaultBrowserType:undefined,locale:'zh-TW',timezoneId:'Asia/Taipei'});await c.grantPermissions(['clipboard-read','clipboard-write']);const p=await c.newPage();p.setDefaultTimeout(5000);p.on('pageerror',e=>ok('pageerror',false,e.message));
+await p.addInitScript(s=>{if(!sessionStorage.x){sessionStorage.x=1;localStorage['ouch-post-planner-v1']=s}},JSON.stringify(require('./fixture.cjs')()));
+await p.goto('http://127.0.0.1:8123/');await p.click('#grid [data-id="t-4"]');await p.waitForTimeout(350);
+const raw=()=>p.evaluate(()=>JSON.parse(localStorage['ouch-post-planner-v1']).posts.find(x=>x.id==='t-4'));const T=i=>p.locator('.t-text').nth(i),N=()=>p.locator('.t-name').evaluateAll(a=>a.map(x=>x.value).join());
+ok('old caption is first block',await p.locator('.blk').count()===1&&(await T(0).inputValue()).includes('반가워요')&&await N()==='貼文文案');ok('single block has no delete',await p.locator('.blk .danger').isHidden());
+await p.click('.addblk');await p.click('.names .btn:has-text("置頂留言")');ok('cursor in new block',await p.evaluate(()=>document.activeElement===document.querySelectorAll('.t-text')[1]));
+await p.keyboard.type('answer here',{delay:60});await p.waitForTimeout(700);let r=await raw();ok('both saved, old intact',r.texts[1].text==='answer here'&&r.texts[0].text===r.caption&&r.caption.includes('반가워요'));
+await p.click('.addblk');await p.click('.names .btn:has-text("Threads 第 2 則")');await T(2).fill('第二則');await p.click('.addblk');ok('next thread number offered',(await p.textContent('.names')).includes('Threads 第 3 則'));await p.click('.names .btn:has-text("自己取名")');await p.keyboard.type('Hashtag');await T(3).fill('#韓文');await p.waitForTimeout(600);
+ok('names',await N()==='貼文文案,置頂留言,Threads 第 2 則,Hashtag',await N());
+await p.locator('.blk .copy').nth(1).click();ok('copies only its own',await p.evaluate(()=>navigator.clipboard.readText())==='answer here');
+await p.locator('.blk').nth(1).locator('.btn:has-text("上移")').click();await p.waitForTimeout(80);r=await raw();ok('move up',await N()==='置頂留言,貼文文案,Threads 第 2 則,Hashtag'&&r.caption==='answer here');
+ok('ends disabled',await p.locator('.blk').first().locator('.btn:has-text("上移")').isDisabled()&&await p.locator('.blk').last().locator('.btn:has-text("下移")').isDisabled());
+await p.locator('.blk').nth(2).locator('.danger').click();await T(0).fill('刪除後又改的');await p.click('#toast button');await p.waitForTimeout(100);r=await raw();ok('undo restores block, keeps later typing',await N()==='置頂留言,貼文文案,Threads 第 2 則,Hashtag'&&r.texts[0].text==='刪除後又改的'&&r.texts[2].text==='第二則',JSON.stringify(r.texts));
+await p.locator('.fold').nth(1).click();ok('fold',await T(1).isHidden()&&(await p.locator('.peek').nth(1).textContent()).startsWith('第一次見面'));
+await p.locator('.blk').first().scrollIntoViewIfNeeded();await p.waitForTimeout(2600);await p.screenshot({path:SP+'/shots/blocks.png'});
+await p.reload();await p.click('#grid [data-id="t-4"]');await p.waitForTimeout(350);ok('persists',await N()==='置頂留言,貼文文案,Threads 第 2 則,Hashtag');
+await p.click('.acts .btn:has-text("複製成")');await p.waitForTimeout(80);await T(0).fill('只改副本');await p.waitForTimeout(600);ok('duplicate is separate',(await raw()).texts[0].text==='刪除後又改的');
+// 還沒更新的裝置只改了 caption
+await p.evaluate(()=>{const v=JSON.parse(localStorage['ouch-post-planner-v1']);v.posts.find(x=>x.id==='t-4').caption='舊版改的';localStorage['ouch-post-planner-v1']=JSON.stringify(v)});await p.reload();await p.click('#grid [data-id="t-4"]');await p.waitForTimeout(350);ok('edit from old version wins',await T(0).inputValue()==='舊版改的'&&await p.locator('.blk').count()===4);
+await p.click('.editor > .acts .danger');await p.click('#panel header .ib');await p.waitForTimeout(350);await p.click('#bin');await p.click('.link:has-text("看文案")');ok('deleted post shows all blocks',await p.locator('.cedit .full').count()===5);await p.screenshot({path:SP+'/shots/blocks-bin.png'});
+ok('no overflow',await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+}catch(e){ok('script',false,e.message)}await b.close()})();

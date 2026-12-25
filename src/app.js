@@ -29,7 +29,7 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat().filter(x => x != null && x !== false));
   return e;
 }
-const PATH = { left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', undo: 'M8 5L4 9l4 4M4 9h9a6 6 0 010 12h-3', gear: 'M4 7h9M18 7h2M4 17h2M11 17h9M13 7a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M6 17a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0', close: 'M6 6l12 12M18 6L6 18', bin: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', copy: 'M9 9h11v11H9zM15 9V4H4v11h5', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', plus: 'M12 5v14M5 12h14' };
+const PATH = { left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', undo: 'M8 5L4 9l4 4M4 9h9a6 6 0 010 12h-3', gear: 'M4 7h9M18 7h2M4 17h2M11 17h9M13 7a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M6 17a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0', close: 'M6 6l12 12M18 6L6 18', bin: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', copy: 'M9 9h11v11H9zM15 9V4H4v11h5', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', plus: 'M12 5v14M5 12h14', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6' };
 function icon(n) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', PATH[n]); s.append(p); return s;
@@ -49,6 +49,13 @@ function tone(color) {
 const seriesOf = p => S.series.find(s => s.id === p.series);
 const items = p => CHECKS.filter(([k]) => !(p.skip || []).includes(k));
 function progress(p) { const it = items(p), n = it.filter(([k]) => (p.done || []).includes(k)).length; return { n, of: it.length, ok: n === it.length }; }
+// 文字區塊。caption 永遠等於第一塊的文字：舊資料只有 caption，還沒更新的裝置也只會改 caption
+const FIRST = '貼文文案';
+function textsOf(p) {
+  const t = Array.isArray(p.texts) && p.texts.length ? p.texts : [{ id: 'main', name: FIRST, text: '' }];
+  return t[0].text === (p.caption || '') ? t : [{ ...t[0], text: p.caption || '' }, ...t.slice(1)];
+}
+const packTexts = t => ({ texts: t, caption: t[0].text });
 const urgent = p => !progress(p).ok && D.diffDays(p.date, S.today) <= SOON;
 const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99') || (a.createdAt || 0) - (b.createdAt || 0) || a.id.localeCompare(b.id);
 const live = () => [...S.posts.values()].filter(p => !p.deletedAt);
@@ -72,8 +79,8 @@ function commit(ops, label, undoable = true) {
   $('#undo') && ($('#undo').disabled = !S.undo.length);
 }
 function undo() {
-  const u = S.undo.pop(); if (!u) return;
-  const ops = u.ops.filter(o => o.type === 'create' || S.posts.has(o.id));
+  flush(); const u = S.undo.pop(); if (!u) return;
+  const ops = (u.make ? u.make() : u.ops).filter(o => o.type === 'create' || S.posts.has(o.id));
   if (ops.length) store.commit(ops);
   toast('已復原'); render();
 }
@@ -208,6 +215,57 @@ function textField(el, id, key) {
   sync.push(p => { if (document.activeElement !== el && !pending.get(id)?.[key] && el.value !== (p[key] || '')) el.value = p[key] || ''; });
   return el;
 }
+const folded = new Set();
+function textBlocks(id) {
+  const now = () => pending.get(id)?.texts || textsOf(S.posts.get(id)), nodes = new Map();
+  const box = h('div', { class: 'blks' }), names = h('div', { class: 'names', hidden: true });
+  const save = t => { flush(); store.commit([{ type: 'patch', id, patch: packTexts(t) }]); };
+  const edit = (bid, o) => { const t = now().map(b => b.id === bid ? { ...b, ...o } : b); later(id, 'texts', t); later(id, 'caption', t[0].text); };
+  const move = (bid, by) => { const t = [...now()], i = t.findIndex(b => b.id === bid), j = i + by; if (i < 0 || j < 0 || j >= t.length) return; [t[i], t[j]] = [t[j], t[i]]; save(t); };
+  const del = bid => {
+    const t = now(), i = t.findIndex(b => b.id === bid), gone = t[i]; if (i < 0 || t.length < 2) return;
+    save(t.filter(b => b !== gone));
+    // 復原時只把這一塊放回去，之後打的字不受影響
+    S.undo.push({ make: () => { const p = S.posts.get(id); if (!p) return []; const c = [...textsOf(p)]; c.splice(Math.min(i, c.length), 0, gone); return [{ type: 'patch', id, patch: packTexts(c) }]; } });
+    toast(`已刪除「${gone.name || '文字區塊'}」`, true); renderCal();
+  };
+  const block = bid => {
+    const name = h('input', { class: 't-name', autocomplete: 'off', placeholder: '區塊名稱', 'aria-label': '區塊名稱', onblur: flush, oninput: () => edit(bid, { name: name.value }) });
+    const text = h('textarea', { class: 't-text', placeholder: '在這裡寫文字', onblur: flush, oninput: () => edit(bid, { text: text.value }) });
+    const cp = h('button', { class: 'btn copy', onclick: () => text.value ? copy(text.value, cp) : toast('這一塊還沒有文字') }, icon('copy'), h('span', {}, '複製'));
+    const fold = h('button', { class: 'ib fold', onclick: () => { folded.has(bid) ? folded.delete(bid) : folded.add(bid); draw(S.posts.get(id)); } }, icon('down'));
+    const peek = h('p', { class: 'peek' });
+    const up = h('button', { class: 'btn', onclick: () => move(bid, -1) }, icon('up'), '上移'), down = h('button', { class: 'btn', onclick: () => move(bid, 1) }, icon('down'), '下移'), rm = h('button', { class: 'btn danger', onclick: () => del(bid) }, '刪除');
+    const tools = h('div', { class: 'acts' }, up, down, rm);
+    const el = h('div', { class: 'blk' }, h('div', { class: 'lab' }, fold, name, cp), peek, text, tools);
+    return { el, name, text, set(b, i, n) {
+      const shut = folded.has(bid);
+      if (document.activeElement !== name && name.value !== b.name) name.value = b.name;
+      if (document.activeElement !== text && text.value !== b.text) text.value = b.text;
+      text.rows = i ? 5 : 9; text.hidden = shut; tools.hidden = shut || n < 2; peek.hidden = !shut; peek.textContent = b.text.trim().split('\n')[0] || '（還沒有文字）';
+      el.classList.toggle('shut', shut); fold.setAttribute('aria-expanded', String(!shut)); fold.setAttribute('aria-label', `${shut ? '展開' : '收起'}${b.name || '文字區塊'}`);
+      up.disabled = !i; down.disabled = i === n - 1;
+    } };
+  };
+  const draw = p => {
+    if (!p) return; const t = pending.get(id)?.texts || textsOf(p), ids = new Set(t.map(b => b.id));
+    for (const [k, n] of nodes) if (!ids.has(k)) { n.el.remove(); nodes.delete(k); }
+    t.forEach((b, i) => {
+      if (!nodes.has(b.id)) nodes.set(b.id, block(b.id));
+      const n = nodes.get(b.id); n.set(b, i, t.length); if (box.children[i] !== n.el) box.insertBefore(n.el, box.children[i] || null); // 順序沒變就不動，游標才不會跑掉
+    });
+  };
+  const add = name => {
+    const b = { id: newId(), name, text: '' }; names.hidden = true; save([...now(), b]); draw({ ...S.posts.get(id), ...packTexts(now().some(x => x.id === b.id) ? now() : [...now(), b]) });
+    const n = nodes.get(b.id); (name ? n.text : n.name).focus(); n.el.scrollIntoView({ block: 'nearest' });
+  };
+  const suggest = () => {
+    const used = now().map(b => b.name), th = Math.max(1, ...used.map(x => +(x.match(/^Threads 第 (\d+) 則$/)?.[1] || 0)));
+    names.replaceChildren(h('span', {}, '這一塊要放什麼？'), ...['IG 文案', '置頂留言', '限動文字', `Threads 第 ${th + 1} 則`].filter(x => !used.includes(x)).map(x => h('button', { class: 'btn', onclick: () => add(x) }, x)), h('button', { class: 'btn', onclick: () => add('') }, '自己取名'));
+  };
+  sync.push(draw);
+  return h('div', { class: 'f' }, box, h('button', { class: 'btn addblk', onclick: () => { suggest(); names.hidden = !names.hidden; } }, icon('plus'), '新增文字區塊'), names);
+}
 function editor(id) {
   const cur = () => S.posts.get(id);
   const seg = Object.entries(PLAT).map(([k, v]) => h('button', { onclick: () => { const p = cur(), same = String(p.skip || []) === String(SKIP[p.platform]); patch(id, { platform: k, ...(same && { skip: SKIP[k] }) }); } }, h('b', {}, k), v));
@@ -241,14 +299,12 @@ function editor(id) {
   };
   sync.push(draw);
 
-  const cap = textField(h('textarea', { id: 'f-cap', rows: 9, placeholder: '在這裡寫貼文文案' }), id, 'caption');
-  const cp = h('button', { class: 'btn copy', onclick: () => cap.value ? copy(cap.value, cp) : toast('還沒有文案可以複製') }, icon('copy'), h('span', {}, '複製'));
   return h('div', { class: 'editor' },
     h('div', { class: 'seg', role: 'group', 'aria-label': '平台' }, seg), sw,
     h('div', { class: 'f' }, h('label', { for: 'f-sum' }, '重點摘要', h('small', {}, '顯示在月曆上，手機約 8 個字')), textField(h('input', { id: 'f-sum', autocomplete: 'off', placeholder: '例如：自我介紹' }), id, 'summary')),
     h('div', { class: 'when' }, h('div', { class: 'f' }, h('label', { for: 'f-date' }, '日期'), h('div', { class: 'dt' }, date, pick)), h('div', { class: 'f' }, h('label', { for: 'f-time' }, '時間'), time)), err, cal,
     h('div', { class: 'f' }, h('div', { class: 'lab' }, h('span', {}, '進度'), bar, edit), checks),
-    h('div', { class: 'f' }, h('div', { class: 'lab' }, h('label', { for: 'f-cap' }, '貼文文案'), cp), cap),
+    textBlocks(id),
     h('div', { class: 'f' }, h('label', { for: 'f-note' }, '備註', h('small', {}, '不會一起複製')), textField(h('textarea', { id: 'f-note', rows: 3, placeholder: '提醒自己的事' }), id, 'notes')),
     h('div', { class: 'acts' }, h('button', { class: 'btn', onclick: () => duplicate(cur()) }, '複製成新的一則'), h('button', { class: 'btn danger', onclick: () => remove(id) }, '刪除')));
 }
@@ -258,12 +314,12 @@ let drawBin = null;
 function openBin() {
   flush(); const body = h('div', { class: 'cards' }), shown = new Set();
   const card = p => {
-    const s = seriesOf(p), g = progress(p), cp = h('button', { class: 'btn', onclick: () => copy(p.caption, cp) }, icon('copy'), h('span', {}, '複製')), more = p.caption || p.notes;
+    const s = seriesOf(p), g = progress(p), texts = textsOf(p).filter(b => b.text), more = texts.length || p.notes;
     return h('div', { class: 'card', vars: tone(s?.color) },
       h('div', { class: 'chead' }, h('b', {}, D.slash(p.date)), h('span', { class: 'meta' }, h('span', {}, PLAT[p.platform]), h('span', {}, s ? s.name : '沒有系列'), h('span', {}, g.ok ? '全部完成' : `${g.n}/${g.of}`))),
       h('p', { class: 'csum' }, p.summary?.trim() || '（沒有摘要）'),
       more && h('button', { class: 'link', 'aria-expanded': String(shown.has(p.id)), onclick: () => { shown.has(p.id) ? shown.delete(p.id) : shown.add(p.id); draw(); } }, shown.has(p.id) ? '收起' : '看文案'),
-      more && shown.has(p.id) && h('div', { class: 'cedit' }, p.caption && h('p', { class: 'full' }, p.caption), p.notes && h('p', { class: 'full' }, '備註：' + p.notes), p.caption && cp),
+      more && shown.has(p.id) && h('div', { class: 'cedit' }, texts.map(b => { const cp = h('button', { class: 'btn', onclick: () => copy(b.text, cp) }, icon('copy'), h('span', {}, '複製')); return [h('div', { class: 'lab' }, b.name || '文字區塊', cp), h('p', { class: 'full' }, b.text)]; }).flat(), p.notes && h('p', { class: 'full' }, '備註：' + p.notes)),
       h('div', { class: 'acts' },
         h('button', { class: 'btn main', onclick: () => { commit([{ type: 'patch', id: p.id, patch: { deletedAt: null } }], `「${nameOf(p)}」放回 ${D.short(p.date)}`); render(); } }, '放回月曆'),
         h('button', { class: 'btn danger', onclick: async () => { if (await ask(`永久刪除「${nameOf(p)}」？`, '文案和備註會一起刪掉，救不回來。', [['y', '永久刪除', 'btn danger']])) wipe([p]); } }, '永久刪除')));
@@ -365,7 +421,8 @@ async function backup() {
 function clean(v) {
   const str = x => typeof x === 'string' ? x : '', keys = CHECKS.map(c => c[0]), sub = a => Array.isArray(a) ? keys.filter(k => a.includes(k)) : [];
   if (!Array.isArray(v?.posts)) throw 0;
-  const posts = v.posts.map(p => { if (!/^[\w-]{1,80}$/.test(p.id) || !/^\d{4}-\d\d-\d\d$/.test(p.date) || !D.valid(...D.parts(p.date))) throw 0; return { id: p.id, date: p.date, time: /^\d\d:\d\d$/.test(p.time) ? p.time : '', platform: Object.hasOwn(PLAT, p.platform) ? p.platform : 'G', series: str(p.series), summary: str(p.summary), caption: str(p.caption), notes: str(p.notes), done: sub(p.done), skip: sub(p.skip), createdAt: +p.createdAt || 0, deletedAt: +p.deletedAt || null }; });
+  const posts = v.posts.map(p => { if (!/^[\w-]{1,80}$/.test(p.id) || !/^\d{4}-\d\d-\d\d$/.test(p.date) || !D.valid(...D.parts(p.date))) throw 0; return { id: p.id, date: p.date, time: /^\d\d:\d\d$/.test(p.time) ? p.time : '', platform: Object.hasOwn(PLAT, p.platform) ? p.platform : 'G', series: str(p.series), summary: str(p.summary), caption: str(p.caption), notes: str(p.notes), done: sub(p.done), skip: sub(p.skip), createdAt: +p.createdAt || 0, deletedAt: +p.deletedAt || null,
+    ...(Array.isArray(p.texts) && p.texts.length && { texts: p.texts.map((b, i) => ({ id: str(b?.id) || 'b' + i, name: str(b?.name), text: str(b?.text) })) }) }; });
   const series = Array.isArray(v.series) ? v.series.filter(s => str(s?.id) && /^#[0-9a-f]{6}$/i.test(s.color)).map(s => ({ id: s.id, name: str(s.name), color: s.color, ...(Array.isArray(s.keys) && { keys: s.keys.map(str).filter(Boolean) }) })) : [];
   return { posts, series };
 }

@@ -16,7 +16,7 @@ const a=await dev({...devices['iPhone 13'],defaultBrowserType:undefined},{series
 ok('nothing written before asking',docs.size===0);await a.click('.ask .main');await st(a,'synced');
 ok('old content moved',docs.size===10&&docs.get('settings/main').series[0].name==='藍色改名',String(docs.size));ok('local cleared',await a.evaluate(()=>!localStorage['ouch-post-planner-v1']&&!localStorage['ouch-post-planner-v1-outbox']));
 const z=await dev({viewport:{width:1200,height:850}});await z.waitForSelector('[data-id="t-4"]');ok('computer sees phone content',await z.locator('.chip:not(.ghost)').count()>=8&&await z.locator('dialog').count()===0);
-await z.click('#grid [data-id="t-4"]');delay=250;await z.locator('#f-cap').fill('');for(const ch of '電腦打的文案很長很長')await z.locator('#f-cap').pressSequentially(ch,{delay:70});await z.fill('#f-sum','同步測試');await z.waitForTimeout(600);await st(z,'synced');delay=30;
+await z.click('#grid [data-id="t-4"]');delay=250;await z.locator('.t-text').fill('');for(const ch of '電腦打的文案很長很長')await z.locator('.t-text').pressSequentially(ch,{delay:70});await z.fill('#f-sum','同步測試');await z.waitForTimeout(600);await st(z,'synced');delay=30;
 ok('typing saved whole',docs.get('posts/t-4').caption==='電腦打的文案很長很長');ok('one write at a time per post',overlap===0,String(overlap));
 await a.waitForSelector('.sum:text("同步測試")');ok('phone updates live',true);
 mode='unavailable';await z.click('.checks label:has-text("封面")');await st(z,'offline');ok('failed save still shown',(await z.textContent('.editor .count'))==='3/5');mode='ok';await st(z,'synced');ok('retried by itself',docs.get('posts/t-4').done.includes('cover'));

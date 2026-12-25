@@ -4,10 +4,10 @@ try{const c=await b.newContext({...devices['iPhone 13'],defaultBrowserType:undef
 await p.addInitScript(s=>{if(!sessionStorage.x){sessionStorage.x=1;localStorage['ouch-post-planner-v1']=s}},JSON.stringify(require('./fixture.cjs')()));
 await p.goto('http://127.0.0.1:8123/');await p.waitForSelector('.chip');const get=id=>p.evaluate(i=>JSON.parse(localStorage['ouch-post-planner-v1']).posts.find(x=>x.id===i),id);const n=()=>p.textContent('#bin span');
 ok('starts 0',(await n())==='刪除的貼文（0）');
-const before=await get('t-4');await p.click('#grid [data-id="t-4"]');await p.waitForTimeout(350);await p.click('.editor .danger');await p.waitForTimeout(350);
+const before=await get('t-4');await p.click('#grid [data-id="t-4"]');await p.waitForTimeout(350);await p.click('.editor > .acts .danger');await p.waitForTimeout(350);
 ok('no confirm, gone from calendar',await p.locator('dialog').count()===0&&await p.locator('#grid [data-id="t-4"]').count()===0);ok('panel shows next post',(await p.locator('.tab').allTextContents()).join()==='T韓劇台詞');
 await p.click('#toast button');await p.waitForTimeout(80);ok('undo delete',await p.locator('#grid [data-id="t-4"]').count()===1);
-await p.locator('.tab').first().click();await p.click('.editor .danger');await p.click('#panel header .ib');await p.waitForTimeout(350);
+await p.locator('.tab').first().click();await p.click('.editor > .acts .danger');await p.click('#panel header .ib');await p.waitForTimeout(350);
 const cdp=await c.newCDPSession(p);const drag=async(id,shot)=>{await p.evaluate(i=>document.querySelector(`[data-id="${i}"]`).scrollIntoView({block:'center'}),id);const A=await p.locator(`#grid [data-id="${id}"]`).boundingBox();const s={x:A.x+20,y:A.y+10},e={x:195,y:p.viewportSize().height-25};
 await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[s]});await p.waitForTimeout(450);for(let i=1;i<=6;i++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:s.x+(e.x-s.x)*i/6,y:s.y+(e.y-s.y)*i/6}]});await p.waitForTimeout(16)}if(shot)await p.screenshot({path:SP+'/shots/bin-drag.png'});await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await p.waitForTimeout(120)};
 await drag('t-6',true);ok('drag to delete',await p.locator('#grid [data-id="t-6"]').count()===0&&(await n())==='刪除的貼文（2）',await n());

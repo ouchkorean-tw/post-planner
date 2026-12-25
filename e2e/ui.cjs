@@ -28,15 +28,15 @@ await p.waitForTimeout(300);await p.locator('#grid [data-id="t-4"]').tap();await
 await p.click('.copy');ok('copy',(await p.evaluate(()=>navigator.clipboard.readText())).includes('반가워요'));
 await p.click('.checks label:has-text("已下載")');ok('check',(await p.textContent('.count'))==='3/5',await p.textContent('.count'));
 await p.click('.link:has-text("調整項目")');await p.click('.checks label:has-text("已錄音")');ok('skip item',(await p.textContent('.count'))==='2/4',await p.textContent('.count'));await p.click('.link:has-text("完成調整")');
-await p.fill('#f-cap','新的文案 <b>x</b>');await p.fill('#f-sum','改過的摘要');await p.waitForTimeout(700);
+await p.fill('.t-text','新的文案 <b>x</b>');await p.fill('#f-sum','改過的摘要');await p.waitForTimeout(700);
 await p.click('#panel header .ib');await p.waitForTimeout(300);await p.reload();await p.waitForSelector('.chip');ok('persist',(await p.textContent('[data-id="t-4"] .sum'))==='改過的摘要');
-await p.locator('#grid [data-id="t-4"]').tap();await p.waitForTimeout(350);ok('caption persisted',(await p.inputValue('#f-cap'))==='新的文案 <b>x</b>');
+await p.locator('#grid [data-id="t-4"]').tap();await p.waitForTimeout(350);ok('caption persisted',(await p.inputValue('.t-text'))==='新的文案 <b>x</b>');
 await p.click('.dt .btn');await p.waitForTimeout(100);await p.screenshot({path:`${SP}/shots/phone-pick.png`});await p.click('.dt .btn');
 await p.fill('#f-date','2/30');await p.press('#f-date','Enter');ok('bad date msg',(await p.textContent('.editor .err')).includes('看不懂'));
 const exp=await p.evaluate(()=>{const n=new Date();const y=n.getFullYear()+((n.getMonth()>1||(n.getMonth()==1&&n.getDate()>14))?1:0);return y+'-02-14'});
 await p.fill('#f-date','2/14');await p.press('#f-date','Enter');await p.waitForTimeout(150);ok('typed date',await dateOf('t-4')===exp&&(await p.inputValue('#f-date'))===exp.split('-').map(Number).join('/'),await p.inputValue('#f-date'));
 await p.click('.acts .btn:has-text("複製成")');await p.waitForTimeout(80);ok('duplicate',await p.locator('.tab').count()===2&&(await p.textContent('.count')).startsWith('0/'));
-await p.click('.acts .danger');await p.waitForTimeout(80);ok('delete',await p.locator('.tab').count()===1);
+await p.click('.editor > .acts .danger');await p.waitForTimeout(80);ok('delete',await p.locator('.tab').count()===1);
 await p.click('#panel header .ib');await p.waitForTimeout(300);
 await p.click('[aria-label="設定"]');await p.waitForTimeout(100);await p.screenshot({path:`${SP}/shots/phone-set.png`});
 await p.click('.set .btn:has-text("新增系列")');ok('add series',await p.locator('.series>div').count()===5);

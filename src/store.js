@@ -8,6 +8,15 @@ export function readLocal() {
 }
 export function clearLocal() { try { localStorage.removeItem(KEY); } catch {} }
 
+function apply(map, ops) {
+  for (const o of ops) {
+    if (o.type === 'create') map.set(o.doc.id, o.doc);
+    else if (o.type === 'remove') map.delete(o.id);
+    else if (map.has(o.id)) map.set(o.id, { ...map.get(o.id), ...o.patch });
+  }
+  return map;
+}
+
 export function localStore() {
   let data = readLocal(), cb = () => {};
   const save = () => { let ok = true; try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { ok = false; } emit(ok); };
@@ -15,13 +24,7 @@ export function localStore() {
   return {
     start(fn) { cb = fn; emit(); addEventListener('storage', e => { if (e.key === KEY) { data = readLocal(); emit(); } }); },
     commit(ops) {
-      const map = new Map(data.posts.map(p => [p.id, p]));
-      for (const o of ops) {
-        if (o.type === 'create') map.set(o.doc.id, o.doc);
-        else if (o.type === 'remove') map.delete(o.id);
-        else if (map.has(o.id)) map.set(o.id, { ...map.get(o.id), ...o.patch });
-      }
-      data = { ...data, posts: [...map.values()] }; save();
+      data = { ...data, posts: [...apply(new Map(data.posts.map(p => [p.id, p])), ops).values()] }; save();
     },
     setSeries(series) { data = { ...data, series }; save(); },
   };
@@ -32,7 +35,9 @@ export async function cloudStore(config, emulator) {
   const app = initializeApp(config), auth = A.getAuth(app);
   const db = F.initializeFirestore(app, { localCache: F.persistentLocalCache({ tabManager: F.persistentMultipleTabManager() }) });
   if (emulator) { A.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); F.connectFirestoreEmulator(db, '127.0.0.1', 8080); }
-  let uid = null, stops = [], fail = () => {};
+  let uid = null, stops = [], fail = () => {}, emit = () => {};
+  // 還沒確認寫入的修改。Firestore 的快照會晚一點才到，先疊上去，緊接著的修改才不會拿到舊資料
+  const waiting = new Set();
   const col = () => F.collection(db, 'users', uid, 'posts');
   const setRef = () => F.doc(db, 'users', uid, 'meta', 'settings');
   const caught = p => p.catch(e => { console.error(e); fail(e); });
@@ -43,13 +48,14 @@ export async function cloudStore(config, emulator) {
     logout() { this.stop(); return A.signOut(auth); },
     stop() { stops.forEach(f => f()); stops = []; },
     start(fn, onFail) {
-      this.stop(); fail = onFail;
+      this.stop(); fail = onFail; waiting.clear();
       const s = { posts: [], series: null, ready: false, seriesReady: false };
       const meta = {}, sets = {};
-      const emit = () => {
-        s.posts = [...new Map(Object.values(sets).flat().map(p => [p.id, p])).values()];
+      emit = () => {
+        const map = new Map(Object.values(sets).flat().map(p => [p.id, p])); for (const w of waiting) apply(map, w);
+        s.posts = [...map.values()];
         const m = Object.values(meta);
-        s.status = m.some(x => x.fromCache) ? 'offline' : m.some(x => x.hasPendingWrites) ? 'saving' : 'synced';
+        s.status = m.some(x => x.fromCache) ? 'offline' : waiting.size || m.some(x => x.hasPendingWrites) ? 'saving' : 'synced';
         fn({ ...s });
       };
       const o = { includeMetadataChanges: true };
@@ -71,13 +77,15 @@ export async function cloudStore(config, emulator) {
     },
     commit(ops) {
       for (let i = 0; i < ops.length; i += 400) {
-        const b = F.writeBatch(db);
-        for (const o of ops.slice(i, i + 400)) {
+        const b = F.writeBatch(db), part = ops.slice(i, i + 400);
+        for (const o of part) {
           const ref = F.doc(col(), o.type === 'create' ? o.doc.id : o.id);
           if (o.type === 'create') b.set(ref, o.doc); else if (o.type === 'remove') b.delete(ref); else b.update(ref, o.patch);
         }
-        caught(b.commit());
+        waiting.add(part);
+        caught(b.commit()).finally(() => { if (waiting.delete(part)) emit(); });
       }
+      emit();
     },
     setSeries(series) { caught(F.setDoc(setRef(), { series })); },
   };

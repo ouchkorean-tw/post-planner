@@ -89,6 +89,13 @@ input:focus,textarea:focus{outline:0;border-color:var(--ink)}
 .checks label:has(:checked){background:var(--butter);border-color:#E6CD78}
 .checks .sw{grid-column:1/-1;font-weight:500}.checks .sw:has(:checked){background:#fff;border-color:#D9D3E3}
 [type=checkbox]{width:24px;height:24px;accent-color:var(--ink);margin:0;flex:none}
+.blks{display:grid;gap:12px}.blk{border:1.5px solid #D9D3E3;border-radius:14px;padding:4px 10px 10px}
+.blk .lab{gap:4px}.blk .fold{width:36px;margin-left:-6px;flex:none}.fold svg{transition:transform .15s}.shut .fold svg{transform:rotate(-90deg)}
+.blk .t-name{flex:1;border-color:transparent;padding:6px 4px;font-weight:700;background:none}.blk .t-name:focus{border-color:var(--ink)}
+.blk .copy{flex:none;padding:0 13px}.blk .acts{margin-top:8px}.blk .acts .btn{min-height:40px;padding:0 12px;font-size:14px}.blk .acts .danger{margin-left:auto}
+.peek{color:var(--soft);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 4px 4px}
+.addblk{justify-self:start}.names{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.names span{flex:1 0 100%;font-size:14px;font-weight:700}
+.cedit .lab .btn{margin-left:auto}
 .copy.ok{background:var(--ink);color:#fff;border-color:var(--ink)}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 .add{margin-top:26px;padding-top:16px;border-top:1px solid var(--line);display:grid;gap:10px;font-weight:700;font-size:14px}.add>div{display:grid;grid-template-columns:1fr 1fr;gap:8px}
