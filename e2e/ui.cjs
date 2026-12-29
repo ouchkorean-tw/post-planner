@@ -1,6 +1,6 @@
 const {chromium,devices}=require('playwright');const SP=process.argv[2];
 (async()=>{const b=await chromium.launch();const res=[];const ok=(n,c,x='')=>{res.push((c?'PASS ':'FAIL ')+n+' '+(c?'':x))};
-const run=async(name,opt)=>{const c=await b.newContext({...opt,locale:'zh-TW',timezoneId:'Asia/Taipei'});await c.grantPermissions(['clipboard-read','clipboard-write']);const p=await c.newPage();if(!opt.empty)await p.addInitScript(s=>{if(!sessionStorage.x){localStorage["ouch-post-planner-v1"]=s;sessionStorage.x=1}},JSON.stringify(require("./fixture.cjs")()));p.on('pageerror',e=>ok(name+' pageerror',false,e.message));p.setDefaultTimeout(5000);await p.goto('http://127.0.0.1:8123/');await p.waitForSelector('.chip');await p.screenshot({path:`${SP}/shots/${name}-cal.png`,fullPage:true});return{c,p}};
+const run=async(name,opt)=>{const c=await b.newContext({...opt,locale:'zh-TW',timezoneId:'Asia/Taipei'});await c.grantPermissions(['clipboard-read','clipboard-write']);const p=await c.newPage();await p.clock.install({time:new Date('2026-12-08T10:00:00+08:00')});if(!opt.empty)await p.addInitScript(s=>{if(!sessionStorage.x){localStorage["ouch-post-planner-v1"]=s;sessionStorage.x=1}},JSON.stringify(require("./fixture.cjs")('2026-12-08T10:00:00+08:00')));p.on('pageerror',e=>ok(name+' pageerror',false,e.message));p.setDefaultTimeout(5000);await p.goto('http://127.0.0.1:8123/');await p.waitForSelector('.chip');await p.screenshot({path:`${SP}/shots/${name}-cal.png`,fullPage:true});return{c,p}};
 try{
 const {c,p}=await run('phone',{...devices['iPhone 13'],defaultBrowserType:undefined});
 ok('no h-overflow',await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -39,7 +39,7 @@ await p.click('.acts .btn:has-text("複製成")');await p.waitForTimeout(80);ok(
 await p.click('.editor > .acts .danger');await p.waitForTimeout(80);ok('delete',await p.locator('.tab').count()===1);
 await p.click('#panel header .ib');await p.waitForTimeout(300);
 await p.click('[aria-label="設定"]');await p.waitForTimeout(100);await p.screenshot({path:`${SP}/shots/phone-set.png`});
-await p.click('.set .btn:has-text("新增系列")');ok('add series',await p.locator('.series>div').count()===5);
+await p.click('.set .btn:has-text("新增系列")');ok('add series',await p.locator('.series>div').count()===6);
 await p.setInputFiles('input[type=file]',{name:'x.json',mimeType:'application/json',buffer:Buffer.from('{"a":1}')});await p.waitForTimeout(100);ok('bad import',(await p.textContent('#toast')).includes('不是'));
 await p.setInputFiles('input[type=file]',{name:'x.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({posts:[{id:'imp1',date:exp,platform:'T',summary:'匯入'}]}))});await p.click('dialog .main');await p.waitForTimeout(100);ok('import',await dateOf('imp1')===exp);
 await c.close();

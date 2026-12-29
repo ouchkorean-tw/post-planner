@@ -23,6 +23,9 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 #month b{font-size:32px;font-weight:800;letter-spacing:-.02em}
 #month span{font-size:15px;font-weight:600;color:#6B5C2C}
 .tools{display:flex;align-items:center}.tools .ib{width:40px}.tools .btn{background:none;border-color:#CDB876;padding:0 11px;min-height:36px;font-size:14px}
+#views{background:var(--butter);display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:0 10px 8px}
+#views button{min-height:40px;border-radius:20px;font-size:15px;font-weight:700;color:#6B5C2C}#views [aria-pressed=true]{background:var(--ink);color:#fff}
+#others{padding:0 18px 4px;font-size:14px;color:var(--soft)}#others .link{margin-left:8px}
 .week,#grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
 .week{background:var(--butter);font-size:13px;font-weight:600;text-align:center;padding-bottom:6px;color:#6B5C2C;position:sticky;top:0;z-index:2}
 #grid{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;border-bottom:1px solid var(--line)}
@@ -36,11 +39,11 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .over{background:var(--butter)!important;box-shadow:inset 0 0 0 2px var(--amber)}
 .chip{background:var(--tint);border-radius:5px;padding:2px 2px 3px;text-align:left;display:block;width:100%;line-height:1.25;cursor:grab;color:var(--ink)}
 .chip[style*="#FFFFFF"]{box-shadow:inset 0 0 0 1px var(--edge)}
-.row{display:flex;align-items:center;gap:4px;font-size:11px}
-.row b{color:var(--deep);font-size:13px;font-weight:800}.row time{display:none}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:0 3px;font-size:11px}
+.row b{color:var(--deep);font-size:13px;font-weight:800}.row .yt{font-size:11px;letter-spacing:-.04em;line-height:1.5}.row time{display:none}
 .prog{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
 .prog.ok{font-weight:800;color:var(--deep);font-size:12px}
-.hot,.key em{background:var(--amber);border-radius:7px;padding:0 4px;color:var(--ink)!important;font-style:normal;font-weight:700}
+.hot,.key em{background:var(--ink);border-radius:7px;padding:0 4px;color:#fff!important;font-style:normal;font-weight:700}
 .sum{font-size:min(2.9vw,12px);font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .more{font-size:11px;color:var(--soft);text-align:center}
 .lifted{opacity:.3}
@@ -64,7 +67,7 @@ footer{padding:14px 14px 20px;font-size:13px;color:var(--soft);display:grid;gap:
 .tab b{color:var(--deep);margin-right:6px}.tab[aria-selected=true]{box-shadow:inset 0 0 0 2px var(--ink)}
 .body{overflow-y:auto;overscroll-behavior:contain;padding:4px 18px calc(28px + var(--sb));flex:1}
 .editor{display:grid;gap:18px}
-.seg{display:grid;grid-template-columns:repeat(4,auto);background:#F3F0F7;border-radius:12px;padding:3px}
+.seg{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));background:#F3F0F7;border-radius:12px;padding:3px}
 .seg button{min-height:44px;border-radius:9px;font-size:13px;font-weight:600;color:var(--soft);line-height:1.15;padding:2px 4px}
 .seg b{margin-right:4px;color:var(--ink)}.seg [aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 0 0 1.5px var(--ink)}
 .swatches{display:flex;flex-wrap:wrap;gap:8px}
@@ -132,7 +135,8 @@ dialog::backdrop{background:#2e2a3b73}
 .login{max-width:360px;margin:0 auto;padding:16vh 24px 40px;display:grid;gap:16px}.login h1{font-size:30px;font-weight:800;margin-bottom:8px}
 
 @media(min-width:680px){
- .cell{min-height:118px;padding:0 5px 8px;gap:5px}.chip{padding:4px 7px 5px;border-radius:7px}.row{font-size:13px;gap:6px}.row b{font-size:14px}.row time{display:inline;color:var(--deep)}.sum{font-size:14px}
+ #views{display:flex;padding:0 22px 10px}#views button{padding:0 22px}
+ .cell{min-height:118px;padding:0 5px 8px;gap:5px}.chip{padding:4px 7px 5px;border-radius:7px}.row{font-size:13px;gap:0 6px}.row b,.row .yt{font-size:14px;letter-spacing:0}.row time{display:inline;color:var(--deep)}.sum{font-size:14px}
  .top{padding-left:22px;padding-right:14px}#month b{font-size:40px}.tools .ib{width:44px}.num{justify-items:start;height:32px}footer{padding-left:22px}
  #panel{left:auto;top:0;width:440px;height:auto;border-radius:20px 0 0 20px;transform:translateX(100%);padding-top:env(safe-area-inset-top,0px)}
 }

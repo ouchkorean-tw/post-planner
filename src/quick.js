@@ -1,5 +1,6 @@
 // 把一段文字拆成發文項目。只用關鍵字規則，不連網、不用 AI。
 import { parseDate, today as now, addDays, weekday, valid, make } from './dates.js';
+import { timeFor } from './times.js';
 
 const N = { 一: 1, 二: 2, 兩: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12 };
 const WD = '一二三四五六日';
@@ -41,7 +42,9 @@ function findTime(line) {
   if ((m = line.match(/(?<![\da-z])(\d{1,2})\s*(am|pm)(?![a-z])/i))) { const v = fix(m[2].toLowerCase() === 'pm' ? '下午' : '上午', +m[1], 0); if (v) return { time: v, at: m.index, len: m[0].length }; }
   return null;
 }
+const ORDER = ['R', 'G', 'S', 'T', 'YS', 'YL'], YT = '(?<![a-z])(?:youtube|yt)\\s*';
 const PLATS = [
+  ['YL', new RegExp(`${YT}長(?:影?片)?|長影?片`, 'gi')], ['YS', new RegExp(`${YT}短(?:影[片音]|片)?|(?:${YT})?(?<![a-z])shorts(?![a-z])|短影?片`, 'gi')],
   ['R', /(?<![a-z])reels?(?![a-z])|短影音/gi], ['G', /輪播貼文|輪播|貼文|(?<![a-z])(?:carousel|post)(?![a-z])/gi],
   ['S', /限時動態|限動|(?<![a-z])(?:story|stories)(?![a-z])/gi], ['T', /(?<![a-z])threads?(?![a-z])|發脆|脆文/gi], ['T', alone('脆')],
   ...['R', 'G', 'S', 'T'].map(k => [k, new RegExp(alone(k).source, 'g')]),
@@ -51,6 +54,7 @@ const DONE = [
   ['sched', /已排[程成]|排程(?:好了|完成)|排好了/g], ['made', /已製作|製作(?:好了|完成)|已做好|做好了/g],
 ];
 
+const cutYT = ps => ps.some(p => p[0] === 'Y');
 function one(first, rest, series, t) {
   let s = flat(first), out = first;
   const cut = (at, len) => { const sp = ' '.repeat(len); s = s.slice(0, at) + sp + s.slice(at + len); out = out.slice(0, at) + sp + out.slice(at + len); };
@@ -58,7 +62,11 @@ function one(first, rest, series, t) {
   const d = findDate(s, t); if (d) cut(d.at, d.len);
   const c = findTime(s); if (c) cut(c.at, c.len);
   const done = DONE.filter(([, re]) => cutAll(re)).map(x => x[0]);
-  const platforms = [...new Set(PLATS.filter(([, re]) => cutAll(re)).map(x => x[0]))].sort((a, b) => 'RGST'.indexOf(a) - 'RGST'.indexOf(b));
+  const platforms = [...new Set(PLATS.filter(([, re]) => cutAll(re)).map(x => x[0]))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+  // 只寫 YT、沒寫長短：時間剛好對得上就用那一種，否則請使用者選
+  const yt = !platforms.length && cutAll(/(?<![a-z])(?:youtube|yt)(?![a-z])/gi);
+  if (cutYT(platforms)) cutAll(alone('youtube|yt'));
+  if (yt && d && c) { const fit = ['YS', 'YL'].filter(k => timeFor(k, d.date) === c.time); if (fit.length === 1) platforms.push(fit[0]); }
   cutAll(alone('ig|instagram'));
   // 系列：單獨寫出來的字優先，其次才看夾在句子裡的字；同時符合兩個系列就不猜
   const words = x => [x.name, ...(x.keys || [])].map(w => flat(w).trim()).filter(Boolean).sort((a, b) => b.length - a.length);
@@ -73,7 +81,7 @@ function one(first, rest, series, t) {
     const e = esc(w), tail = sum.replace(new RegExp(`${EDGE}+${e}$`, 'i'), ''), head = sum.replace(new RegExp(`^${e}${EDGE}+(?=\\D{4})`, 'i'), '');
     sum = tidy(tail !== sum ? tail : head);
   }
-  return { date: d?.date || null, time: c?.time || '20:00', platforms, series: pick?.id || null, done, summary: sum, caption: rest.join('\n').replace(/^\s*\n|\s+$/g, '') };
+  return { date: d?.date || null, time: c?.time || null, yt, platforms, series: pick?.id || null, done, summary: sum, caption: rest.join('\n').replace(/^\s*\n|\s+$/g, '') };
 }
 
 // 每一行只要用日期開頭就是新的一則；其他行是上一則的文案
@@ -91,7 +99,7 @@ export function parseQuick(text, series, t = now(), merged = []) {
   const segs = [];
   split(text, t).forEach((g, i) => merged.includes(i) && segs.length ? segs.at(-1).lines.push(...g) : segs.push({ i, lines: g }));
   return segs.flatMap(({ i, lines }) => {
-    const { platforms, ...r } = one(lines[0], lines.slice(1), series, t);
-    return (platforms.length ? platforms : [null]).map(platform => ({ seg: i, ...r, platform, done: [...r.done] }));
+    const { platforms, time, ...r } = one(lines[0], lines.slice(1), series, t);
+    return (platforms.length ? platforms : [null]).map(platform => ({ seg: i, ...r, platform, time: time || timeFor(platform, r.date), auto: !time, done: [...r.done] }));
   });
 }

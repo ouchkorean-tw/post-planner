@@ -1,5 +1,5 @@
-module.exports = function demoData() {
-  const p2=n=>String(n).padStart(2,"0"),addDays=(b,n)=>{const x=new Date();x.setDate(x.getDate()+n);return x.getFullYear()+"-"+p2(x.getMonth()+1)+"-"+p2(x.getDate())},t=0, all = ['made', 'rec', 'dl', 'cover', 'sched'];
+module.exports = function demoData(base) {
+  const p2=n=>String(n).padStart(2,"0"),addDays=(b,n)=>{const x=base?new Date(base):new Date();x.setDate(x.getDate()+n);return x.getFullYear()+"-"+p2(x.getMonth()+1)+"-"+p2(x.getDate())},t=0, all = ['made', 'rec', 'dl', 'cover', 'sched'];
   const p = (id, off, time, platform, series, summary, done, skip, caption = '', notes = '') => ({ id: 't-' + id, date: addDays(t, off), time, platform, series, summary, done, skip, caption, notes, createdAt: id });
   return { series: null, posts: [
     p(1, -3, '20:00', 'R', 'blue', '數字單字', all, []),

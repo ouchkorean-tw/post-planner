@@ -2,17 +2,32 @@ import * as D from './dates.js';
 import { localStore, cloudStore, claudeStore, readLocal, clearLocal } from './store.js';
 import { firebaseConfig } from './config.js';
 import { parseQuick } from './quick.js';
+import { timeFor } from './times.js';
 import { dropSamples } from './samples.js';
 
-const PLAT = { R: 'Reels', G: '輪播／貼文', S: '限動', T: 'Threads' };
+const PLAT = { R: 'Reels', G: '輪播／貼文', S: '限動', T: 'Threads', YS: 'YouTube 短片', YL: 'YouTube 長片' };
+// 月曆上的縮寫
+const TAG = { YS: 'YT短', YL: 'YT長' }, tag = k => TAG[k] || k;
+const VIEWS = [['all', '全部'], ['ig', 'IG', 'RGS'], ['th', '脆', 'T'], ['yt', 'YT', ['YS', 'YL']]];
+const groupOf = k => VIEWS.find(v => v[2]?.includes(k)) || VIEWS[0];
 const CHECKS = [['made', '已製作'], ['rec', '已錄音'], ['dl', '已下載'], ['cover', '封面'], ['sched', '已排程']];
-const SKIP = { R: [], G: [], S: ['rec', 'cover'], T: ['rec', 'dl', 'cover'] };
-const SERIES = [{ id: 'blue', name: '藍色（韓檢單字）', color: '#6E95D6', keys: ['藍色', '單字', '韓檢'] }, { id: 'red', name: '紅色（旅遊）', color: '#C8566E', keys: ['紅色', '旅遊'] }, { id: 'purple', name: '紫色（韓劇／流行語）', color: '#8E6CC8', keys: ['紫色', '韓劇', '流行語'] }, { id: 'gray', name: '灰色（測驗）', color: '#7C828B', keys: ['灰色', '測驗'] }];
+const SKIP = { R: [], G: [], S: ['rec', 'cover'], T: ['rec', 'dl', 'cover'], YS: [], YL: [] };
+const SERIES = [{ id: 'blue', name: '藍色（韓檢單字）', color: '#6E95D6', keys: ['藍色', '單字', '韓檢'] }, { id: 'red', name: '紅色（旅遊）', color: '#C8566E', keys: ['紅色', '旅遊'] }, { id: 'purple', name: '紫色（韓劇／流行語）', color: '#8E6CC8', keys: ['紫色', '韓劇', '流行語'] }, { id: 'gray', name: '灰色（測驗）', color: '#7C828B', keys: ['灰色', '測驗'] }, { id: 'yellow', name: '黃色（遊戲）', color: '#E3B62F', keys: ['黃色', '遊戲'] }];
 const CLAUDE = typeof __CLAUDE__ !== 'undefined' && __CLAUDE__;
-const SOON = 3, TIME = '20:00';
+const SOON = 3;
 const withKeys = s => ({ ...s, keys: Array.isArray(s.keys) ? s.keys : SERIES.find(x => x.id === s.id)?.keys || [] });
 
-const S = { posts: new Map(), series: SERIES, seriesReady: true, ready: false, status: '', month: D.today().slice(0, 7), day: null, post: null, undo: [], today: D.today() };
+// 黃色是後來加的：以前存過的系列清單補上一次。gen 表示這份清單存的時候已經有黃色，之後使用者刪掉就不再補
+function seriesFrom(list) {
+  if (!list?.length) return SERIES;
+  const l = list.map(withKeys), y = SERIES.find(s => s.id === 'yellow');
+  return l.some(s => s.gen || s.id === 'yellow' || /黃|遊戲/.test(s.name)) ? l : [...l, y];
+}
+function saveSeries(list) { S.series = list.map(s => ({ ...s, gen: 2 })); store.setSeries(S.series); }
+const VIEW = 'ouch-post-planner-view';
+const savedView = () => { try { const v = localStorage.getItem(VIEW); return VIEWS.some(x => x[0] === v) ? v : 'all'; } catch { return 'all'; } };
+
+const S = { view: savedView(), posts: new Map(), series: SERIES, seriesReady: true, ready: false, status: '', month: D.today().slice(0, 7), day: null, post: null, undo: [], today: D.today() };
 let store, cloud = null, saver = null, root = document.getElementById('app');
 const $ = s => document.querySelector(s);
 
@@ -60,7 +75,12 @@ const urgent = p => !progress(p).ok && D.diffDays(p.date, S.today) <= SOON;
 const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99') || (a.createdAt || 0) - (b.createdAt || 0) || a.id.localeCompare(b.id);
 const live = () => [...S.posts.values()].filter(p => !p.deletedAt);
 const binned = () => [...S.posts.values()].filter(p => p.deletedAt).sort((a, b) => b.deletedAt - a.deletedAt);
-const on = date => live().filter(p => p.date === date).sort(byTime);
+const seen = p => S.view === 'all' || groupOf(p.platform)[0] === S.view;
+const onAll = date => live().filter(p => p.date === date).sort(byTime), on = date => onAll(date).filter(seen);
+const shownPlats = () => Object.entries(PLAT).filter(([k]) => seen({ platform: k }));
+// 時間還是預設值的，換日期或換平台時跟著換成新的預設值；自己改過的時間不動
+const shiftTime = (p, date, platform = p.platform) => { const t = timeFor(platform, date); return p.time === timeFor(p.platform, p.date) && p.time !== t ? { time: t } : {}; };
+const redate = (p, date) => ({ type: 'patch', id: p.id, patch: { date, ...shiftTime(p, date) } });
 const nameOf = p => p.summary?.trim() || PLAT[p.platform] || '未命名';
 const wide = () => matchMedia('(min-width:1024px)').matches;
 const newId = () => crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -103,19 +123,20 @@ function ask(title, text, options) {
 
 /* ---------- 改期／互換 ---------- */
 const older = ym => Promise.resolve(store.ensure?.(ym)), ALL = '0000-00';
+const ops0 = (p, date) => { const { time } = shiftTime(p, date); return time ? `，時間改成 ${time}` : ''; };
 async function moveTo(id, date) {
   flush(); await older(date.slice(0, 7));
   const p = S.posts.get(id); if (!p || p.deletedAt || p.date === date) return false;
   const from = p.date, there = on(date), here = on(from);
-  let ops = [{ type: 'patch', id, patch: { date } }], msg = `「${nameOf(p)}」移到 ${D.short(date)}`;
+  let ops = [redate(p, date)], msg = `「${nameOf(p)}」移到 ${D.short(date)}${ops0(p, date)}`;
   if (there.length) {
     const opt = there.map(o => ['s:' + o.id, `和「${nameOf(o)}」互換日期`, 'btn main']);
     if (there.length > 1 || here.length > 1) opt.push(['all', `${D.short(from)}和${D.short(date)}整天互換`]);
-    opt.push(['add', `放在同一天（共 ${there.length + 1} 則）`]);
+    opt.push(['add', `放在同一天（共 ${onAll(date).length + 1} 則）`]);
     const a = await ask(`${D.short(date)}已經有內容`, `要怎麼安排「${nameOf(p)}」？`, opt);
     if (!a || !S.posts.has(id)) return false;
-    if (a === 'all') { ops = [...on(from).map(o => ({ type: 'patch', id: o.id, patch: { date } })), ...on(date).map(o => ({ type: 'patch', id: o.id, patch: { date: from } }))]; msg = `${D.short(from)}和${D.short(date)}已互換`; }
-    else if (a !== 'add') { const o = S.posts.get(a.slice(2)); if (!o) return false; ops.push({ type: 'patch', id: o.id, patch: { date: from } }); msg = `「${nameOf(p)}」和「${nameOf(o)}」已互換日期`; }
+    if (a === 'all') { ops = [...on(from).map(o => redate(o, date)), ...on(date).map(o => redate(o, from))]; msg = `${D.short(from)}和${D.short(date)}已互換`; }
+    else if (a !== 'add') { const o = S.posts.get(a.slice(2)); if (!o) return false; ops.push(redate(o, from)); msg = `「${nameOf(p)}」和「${nameOf(o)}」已互換日期`; }
   }
   commit(ops, msg); return true;
 }
@@ -124,14 +145,15 @@ async function moveTo(id, date) {
 function chip(p) {
   const g = progress(p), s = seriesOf(p), hot = urgent(p);
   return h('button', { class: 'chip', 'data-id': p.id, vars: tone(s?.color), 'aria-label': `${PLAT[p.platform]}，${nameOf(p)}，${g.ok ? '全部完成' : `完成 ${g.n}／${g.of}`}${hot ? '，快到期' : ''}` },
-    h('span', { class: 'row' }, h('b', {}, p.platform), p.time && h('time', {}, p.time), h('span', { class: 'prog' + (g.ok ? ' ok' : hot ? ' hot' : '') }, g.ok ? '✓' : `${g.n}/${g.of}`)),
+    h('span', { class: 'row' }, h('b', { class: TAG[p.platform] && 'yt' }, tag(p.platform)), p.time && h('time', {}, p.time), h('span', { class: 'prog' + (g.ok ? ' ok' : hot ? ' hot' : '') }, g.ok ? '✓' : `${hot ? '!' : ''}${g.n}/${g.of}`)),
     h('span', { class: 'sum' }, p.summary || '未填重點'));
 }
 function renderCal() {
   older(D.monthDays(S.month)[0].slice(0, 7));
   const [y, m] = S.month.split('-').map(Number);
   $('#month').replaceChildren(h('b', {}, `${m}月`), h('span', {}, y));
-  const by = {}; for (const p of live()) (by[p.date] ??= []).push(p);
+  const by = {}; for (const p of live().filter(seen)) (by[p.date] ??= []).push(p);
+  $('#views').replaceChildren(...VIEWS.map(([k, v]) => h('button', { 'aria-pressed': String(k === S.view), onclick: () => setView(k) }, v)));
   $('#grid').replaceChildren(...D.monthDays(S.month).map((d, i) => {
     const list = (by[d] || []).sort(byTime), day = +d.slice(8), max = 4;
     return h('div', { class: 'cell' + (d.slice(0, 7) !== S.month ? ' out' : '') + (d === S.today ? ' today' : '') + (d === S.day ? ' sel' : '') + (i % 7 > 4 ? ' end' : ''), 'data-date': d },
@@ -140,7 +162,7 @@ function renderCal() {
   }));
   $('#legend').replaceChildren(
     h('div', {}, S.series.map(s => h('span', { class: 'key', vars: tone(s.color) }, h('i', {}), s.name))),
-    h('div', {}, Object.entries(PLAT).map(([k, v]) => h('span', { class: 'key' }, h('b', {}, k), v)), h('span', { class: 'key' }, h('em', {}, '2/5'), `${SOON} 天內要發，還沒完成`)));
+    h('div', {}, shownPlats().map(([k, v]) => h('span', { class: 'key' }, h('b', {}, tag(k)), v)), h('span', { class: 'key' }, h('em', {}, '!2/5'), `${SOON} 天內要發，還沒完成`)));
   const st = { synced: '已同步', saving: '同步中…', offline: '離線，連線後會自動同步', local: '只存在這台裝置', memory: '無法儲存，關閉後會消失', stuck: '連線中斷，請重新整理頁面' }[S.status] || '載入中…';
   $('#status').textContent = st; $('#status').dataset.s = S.status;
   $('#undo').disabled = !S.undo.length;
@@ -157,6 +179,15 @@ function flush() {
 }
 function patch(id, p) { flush(); store.commit([{ type: 'patch', id, patch: p }]); }
 
+function setView(v) {
+  flush(); S.view = v; try { localStorage.setItem(VIEW, v); } catch {}
+  built = null; render();
+}
+// 目前的畫面看不到這些平台時，切到看得到的那一個
+function reveal(plats) {
+  if (plats.every(k => seen({ platform: k }))) return;
+  const g = new Set(plats.map(k => groupOf(k)[0])); setView(g.size === 1 ? [...g][0] : 'all');
+}
 function openDay(date, id) {
   flush(); S.day = date; S.post = id ?? on(date)[0]?.id ?? null;
   if (date.slice(0, 7) !== S.month && !document.querySelector(`[data-date="${date}"]`)) S.month = date.slice(0, 7);
@@ -164,7 +195,7 @@ function openDay(date, id) {
 }
 function closeDay() { flush(); const d = S.day; S.day = S.post = null; built = null; render(); document.querySelector(`[data-date="${d}"] .num`)?.focus({ preventScroll: true }); }
 function create(platform) {
-  const doc = { id: newId(), date: S.day, time: TIME, platform, series: S.series[0]?.id || '', summary: '', done: [], skip: SKIP[platform], caption: '', notes: '', createdAt: Date.now() };
+  const doc = { id: newId(), date: S.day, time: timeFor(platform, S.day), platform, series: S.series[0]?.id || '', summary: '', done: [], skip: SKIP[platform], caption: '', notes: '', createdAt: Date.now() };
   S.post = doc.id; built = null; commit([{ type: 'create', doc }], `已新增 ${PLAT[platform]}`); render();
 }
 function duplicate(p) {
@@ -192,21 +223,24 @@ function renderPanel() {
   if (!open) { if (wide()) panel.replaceChildren(h('p', { class: 'hint' }, '點月曆上的日期，這裡會顯示詳細內容。')); built = null; return; }
   const list = on(S.day);
   if (!list.some(p => p.id === S.post)) S.post = list[0]?.id ?? null;
-  const key = S.day + '|' + S.post;
+  const key = S.day + '|' + S.post + '|' + S.view;
   if (built !== key) { build(panel); built = key; }
   const n = D.diffDays(S.day, S.today);
   $('#dayTitle').replaceChildren(D.short(S.day), h('small', {}, n === 0 ? '今天' : n === 1 ? '明天' : n > 0 ? `${n} 天後` : `${-n} 天前`));
-  $('#tabs').replaceChildren(...list.map(p => h('button', { class: 'tab', role: 'tab', 'aria-selected': String(p.id === S.post), vars: tone(seriesOf(p)?.color), onclick: () => { flush(); S.post = p.id; render(); } }, h('b', {}, p.platform), nameOf(p))));
+  $('#tabs').replaceChildren(...list.map(p => h('button', { class: 'tab', role: 'tab', 'aria-selected': String(p.id === S.post), vars: tone(seriesOf(p)?.color), onclick: () => { flush(); S.post = p.id; render(); } }, h('b', {}, tag(p.platform)), nameOf(p))));
+  const hid = onAll(S.day).filter(p => !seen(p));
+  $('#others').hidden = !hid.length;
+  $('#others').replaceChildren(`另外還有 ${hid.length} 則（${VIEWS.filter(v => hid.some(p => groupOf(p.platform) === v)).map(v => v[1]).join('、')}）`, h('button', { class: 'link', onclick: () => setView('all') }, '顯示全部'));
   $('#tabs').hidden = !list.length;
   const p = S.posts.get(S.post); if (p) sync.forEach(f => f(p));
 }
 function build(panel) {
   sync = [];
   const p = S.posts.get(S.post), id = p?.id;
-  const add = h('div', { class: 'add' }, h('span', {}, p ? '這天再加一則' : '這天還沒有安排，要發什麼？'), h('div', {}, Object.entries(PLAT).map(([k, v]) => h('button', { class: 'btn', onclick: () => create(k) }, h('b', {}, k), v))));
+  const add = h('div', { class: 'add' }, h('span', {}, p ? '這天再加一則' : '這天還沒有安排，要發什麼？'), h('div', {}, shownPlats().map(([k, v]) => { const t = timeFor(k, S.day); return h('button', { class: 'btn', onclick: () => create(k) }, h('b', {}, tag(k)), TAG[k] ? t : v); })));
   panel.replaceChildren(
     h('header', {}, h('h2', { id: 'dayTitle' }), h('button', { class: 'ib', 'aria-label': '關閉', onclick: closeDay }, icon('close'))),
-    h('div', { id: 'tabs', role: 'tablist' }),
+    h('div', { id: 'tabs', role: 'tablist' }), h('p', { id: 'others', hidden: true }),
     h('div', { class: 'body' }, p && editor(id), add));
 }
 function textField(el, id, key) {
@@ -261,14 +295,14 @@ function textBlocks(id) {
   };
   const suggest = () => {
     const used = now().map(b => b.name), th = Math.max(1, ...used.map(x => +(x.match(/^Threads 第 (\d+) 則$/)?.[1] || 0)));
-    names.replaceChildren(h('span', {}, '這一塊要放什麼？'), ...['IG 文案', '置頂留言', '限動文字', `Threads 第 ${th + 1} 則`].filter(x => !used.includes(x)).map(x => h('button', { class: 'btn', onclick: () => add(x) }, x)), h('button', { class: 'btn', onclick: () => add('') }, '自己取名'));
+    names.replaceChildren(h('span', {}, '這一塊要放什麼？'), ...(TAG[S.posts.get(id)?.platform] ? ['影片標題', '說明欄', '置頂留言'] : ['IG 文案', '置頂留言', '限動文字', `Threads 第 ${th + 1} 則`]).filter(x => !used.includes(x)).map(x => h('button', { class: 'btn', onclick: () => add(x) }, x)), h('button', { class: 'btn', onclick: () => add('') }, '自己取名'));
   };
   sync.push(draw);
   return h('div', { class: 'f' }, box, h('button', { class: 'btn addblk', onclick: () => { suggest(); names.hidden = !names.hidden; } }, icon('plus'), '新增文字區塊'), names);
 }
 function editor(id) {
   const cur = () => S.posts.get(id);
-  const seg = Object.entries(PLAT).map(([k, v]) => h('button', { onclick: () => { const p = cur(), same = String(p.skip || []) === String(SKIP[p.platform]); patch(id, { platform: k, ...(same && { skip: SKIP[k] }) }); } }, h('b', {}, k), v));
+  const seg = Object.entries(PLAT).map(([k, v]) => h('button', { onclick: () => { const p = cur(), same = String(p.skip || []) === String(SKIP[p.platform]); patch(id, { platform: k, ...shiftTime(p, p.date, k), ...(same && { skip: SKIP[k] }) }); reveal([k]); if (S.post !== id) { S.post = id; built = null; render(); } } }, h('b', {}, tag(k)), TAG[k] ? '' : v));
   sync.push(p => seg.forEach((b, i) => b.setAttribute('aria-pressed', String(Object.keys(PLAT)[i] === p.platform))));
 
   const sw = h('div', { class: 'swatches', role: 'group', 'aria-label': '系列' });
@@ -277,7 +311,7 @@ function editor(id) {
   const err = h('p', { class: 'err', role: 'alert' }), cal = h('div', { class: 'mini', hidden: true }); let calMonth;
   const go = async d => { err.textContent = ''; if (d === cur().date) { date.value = D.slash(d); return; } if (await moveTo(id, d)) { S.day = d; S.post = id; if (!d.startsWith(S.month)) S.month = d.slice(0, 7); built = null; render(); } else if (cur()) date.value = D.slash(cur().date); };
   const date = h('input', { id: 'f-date', inputmode: 'text', autocomplete: 'off', enterkeyhint: 'done', placeholder: '1/1', onfocus: e => e.target.select(),
-    onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); },
+    onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.target.blur(); } },
     onchange: () => { const d = D.parseDate(date.value); if (d) go(d); else err.textContent = '看不懂這個日期。可以輸入 1/1、0101 或 2027/1/1。'; } });
   sync.push(p => { if (document.activeElement !== date && !err.textContent) date.value = D.slash(p.date); });
   const drawCal = () => { older(calMonth); cal.replaceChildren(
@@ -321,7 +355,7 @@ function openBin() {
       more && h('button', { class: 'link', 'aria-expanded': String(shown.has(p.id)), onclick: () => { shown.has(p.id) ? shown.delete(p.id) : shown.add(p.id); draw(); } }, shown.has(p.id) ? '收起' : '看文案'),
       more && shown.has(p.id) && h('div', { class: 'cedit' }, texts.map(b => { const cp = h('button', { class: 'btn', onclick: () => copy(b.text, cp) }, icon('copy'), h('span', {}, '複製')); return [h('div', { class: 'lab' }, b.name || '文字區塊', cp), h('p', { class: 'full' }, b.text)]; }).flat(), p.notes && h('p', { class: 'full' }, '備註：' + p.notes)),
       h('div', { class: 'acts' },
-        h('button', { class: 'btn main', onclick: () => { commit([{ type: 'patch', id: p.id, patch: { deletedAt: null } }], `「${nameOf(p)}」放回 ${D.short(p.date)}`); render(); } }, '放回月曆'),
+        h('button', { class: 'btn main', onclick: () => { commit([{ type: 'patch', id: p.id, patch: { deletedAt: null } }], `「${nameOf(p)}」放回 ${D.short(p.date)}`); reveal([p.platform]); render(); } }, '放回月曆'),
         h('button', { class: 'btn danger', onclick: async () => { if (await ask(`永久刪除「${nameOf(p)}」？`, '文案和備註會一起刪掉，救不回來。', [['y', '永久刪除', 'btn danger']])) wipe([p]); } }, '永久刪除')));
   };
   const wipe = ps => { const ids = ps.filter(p => S.posts.get(p.id)?.deletedAt); if (ids.length) commit(ids.map(p => ({ type: 'remove', id: p.id })), `已永久刪除 ${ids.length} 則`, false); render(); };
@@ -349,25 +383,25 @@ function review(text, finish) {
     if (bad.length) { bad.forEach(x => x.open = true); draw(); err.textContent = `還有 ${bad.length} 則沒選好，請看黃色標示。`; body.querySelector('.need')?.scrollIntoView({ block: 'center' }); return; }
     const t0 = Date.now(), docs = list.map((x, i) => ({ id: newId(), date: x.date, time: x.time, platform: x.platform, series: x.series, summary: x.summary, done: x.done, skip: SKIP[x.platform].filter(k => !x.done.includes(k)), caption: x.caption, notes: '', createdAt: t0 + i }));
     d.close(); finish(); const first = docs.map(x => x.date).sort()[0]; S.month = first.slice(0, 7); if (wide()) { S.day = first; S.post = docs.find(x => x.date === first).id; built = null; }
-    commit(docs.map(doc => ({ type: 'create', doc })), docs.length > 1 ? `已加入 ${docs.length} 則` : `已加入 ${D.short(first)}`); render();
+    commit(docs.map(doc => ({ type: 'create', doc })), docs.length > 1 ? `已加入 ${docs.length} 則` : `已加入 ${D.short(first)}`); reveal(docs.map(x => x.platform)); render();
     document.querySelector(`[data-date="${first}"]`)?.scrollIntoView({ block: 'center' });
   } });
   const lack = x => !x.date || !x.platform || !x.series;
   const read = () => { list = parseQuick(text, S.series, D.today(), merged); list.forEach(x => x.open = lack(x)); draw(); };
   const card = (x, i) => {
-    const s = S.series.find(k => k.id === x.series), n = x.date ? on(x.date).length : 0, set = o => { Object.assign(x, o); err.textContent = ''; draw(); };
+    const s = S.series.find(k => k.id === x.series), n = x.date ? onAll(x.date).length : 0, set = o => { Object.assign(x, o); if (x.auto) x.time = timeFor(x.platform, x.date); err.textContent = ''; draw(); };
     const label = (ok, word) => h('span', { class: 'ql' + (ok ? '' : ' need') }, ok ? word : `請選${word}`);
-    const date = h('input', { id: `q-date-${i}`, value: x.date ? D.slash(x.date) : '', placeholder: '1/5', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': '日期', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) e.target.blur(); }, onchange: () => { const v = D.parseDate(date.value); if (v) set({ date: v }); else { err.textContent = '看不懂這個日期。可以輸入 1/1、0101 或 2027/1/1。'; } } });
+    const date = h('input', { id: `q-date-${i}`, value: x.date ? D.slash(x.date) : '', placeholder: '1/5', autocomplete: 'off', enterkeyhint: 'done', 'aria-label': '日期', onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.target.blur(); } }, onchange: () => { const v = D.parseDate(date.value); if (v) set({ date: v }); else { err.textContent = '看不懂這個日期。可以輸入 1/1、0101 或 2027/1/1。'; } } });
     return h('div', { class: 'card', vars: tone(s?.color) },
       h('button', { class: 'chead', 'aria-expanded': String(x.open), onclick: () => set({ open: !x.open }) },
-        h('b', {}, x.date ? D.short(x.date) : '日期？'), h('u', {}, x.open ? '收起' : '修改'), h('span', { class: 'meta' }, h('span', {}, x.time), h('span', {}, x.platform ? PLAT[x.platform] : '平台？'), h('span', {}, s ? s.name : '系列？'))),
+        h('b', {}, x.date ? D.short(x.date) : '日期？'), h('u', {}, x.open ? '收起' : '修改'), h('span', { class: 'meta' }, h('span', {}, x.time), h('span', {}, x.platform ? PLAT[x.platform] : x.yt ? 'YouTube 長片或短片？' : '平台？'), h('span', {}, s ? s.name : '系列？'))),
       h('p', { class: 'csum' }, x.summary || '（沒有摘要）'),
       x.done.length > 0 && h('p', { class: 'cnote' }, '✓ ' + CHECKS.filter(c => x.done.includes(c[0])).map(c => c[1]).join('、')),
       x.caption && h('p', { class: 'cnote cap' }, '文案：' + x.caption),
       n > 0 && h('p', { class: 'cnote' }, `這天已經有 ${n} 則，會放在同一天。`),
       x.open && h('div', { class: 'cedit' },
-        label(x.date, '日期'), h('div', { class: 'when' }, date, h('input', { id: `q-time-${i}`, type: 'time', value: x.time, 'aria-label': '時間', onchange: e => { x.time = e.target.value; draw(); } })),
-        label(x.platform, '平台'), h('div', { class: 'seg' }, Object.entries(PLAT).map(([k, v]) => h('button', { 'aria-pressed': String(k === x.platform), onclick: () => set({ platform: k }) }, h('b', {}, k), v))),
+        label(x.date, '日期'), h('div', { class: 'when' }, date, h('input', { id: `q-time-${i}`, type: 'time', value: x.time, 'aria-label': '時間', onchange: e => { x.time = e.target.value; x.auto = false; draw(); } })),
+        label(x.platform, x.yt && !x.platform ? '長片或短片' : '平台'), h('div', { class: 'seg' }, Object.entries(PLAT).filter(([k]) => !x.yt || TAG[k]).map(([k, v]) => h('button', { 'aria-pressed': String(k === x.platform), onclick: () => set({ platform: k }) }, h('b', {}, tag(k)), TAG[k] ? '' : v))),
         label(x.series, '系列'), h('div', { class: 'swatches' }, S.series.map(k => h('button', { vars: tone(k.color), 'aria-pressed': String(k.id === x.series), onclick: () => set({ series: k.id }) }, k.name))),
         h('span', { class: 'ql' }, '重點摘要'), h('input', { id: `q-sum-${i}`, value: x.summary, 'aria-label': '重點摘要', onchange: e => { x.summary = e.target.value.trim(); draw(); } }),
         h('span', { class: 'ql' }, '已完成'), h('div', { class: 'ticks' }, CHECKS.map(([k, l]) => h('button', { 'aria-pressed': String(x.done.includes(k)), onclick: () => set({ done: x.done.includes(k) ? x.done.filter(v => v !== k) : [...x.done, k] }) }, l))),
@@ -383,7 +417,7 @@ function review(text, finish) {
 function settings() {
   flush(); let list = S.series.map(s => ({ ...s }));
   const rows = h('div', { class: 'series' }), ok = S.seriesReady;
-  const save = () => { S.series = list.map(s => ({ ...s })); store.setSeries(S.series); built = null; render(); };
+  const save = () => { saveSeries(list); built = null; render(); };
   const draw = () => rows.replaceChildren(...list.map(s => h('div', {},
     h('input', { type: 'color', value: s.color, disabled: !ok, 'aria-label': `${s.name}的顏色`, onchange: e => { s.color = e.target.value; save(); } }),
     h('input', { value: s.name, disabled: !ok, 'aria-label': '系列名稱', onchange: e => { s.name = e.target.value.trim() || s.name; e.target.value = s.name; save(); } }),
@@ -429,7 +463,7 @@ function clean(v) {
 async function bring(v) {
   await older(ALL);
   const extra = v.series.filter(s => !S.series.some(x => x.id === s.id));
-  if (extra.length && S.seriesReady) { S.series = [...S.series, ...extra.map(withKeys)]; store.setSeries(S.series); }
+  if (extra.length && S.seriesReady) saveSeries([...S.series, ...extra.map(withKeys)]);
   built = null; commit(v.posts.map(p => S.posts.has(p.id) ? { type: 'patch', id: p.id, patch: (({ id, ...r }) => r)(p) } : { type: 'create', doc: p }), `已匯入 ${v.posts.length} 則`); render();
 }
 
@@ -485,12 +519,13 @@ function shell() {
       h('header', { class: 'top' }, h('h1', { id: 'month' }),
         h('div', { class: 'tools' }, h('button', { class: 'ib', 'data-nav': -1, 'aria-label': '上個月', onclick: () => shift(-1) }, icon('left')), h('button', { class: 'btn', onclick: () => { S.month = D.today().slice(0, 7); renderCal(); } }, '今天'), h('button', { class: 'ib', 'data-nav': 1, 'aria-label': '下個月', onclick: () => shift(1) }, icon('right')),
           h('button', { class: 'ib', id: 'undo', 'aria-label': '復原', onclick: undo }, icon('undo')), h('button', { class: 'ib', 'aria-label': '設定', onclick: settings }, icon('gear')))),
+      h('div', { id: 'views', role: 'group', 'aria-label': '要看哪個平台' }),
       h('div', { class: 'week', 'aria-hidden': 'true' }, D.WEEK.map(w => h('span', {}, w))),
       h('div', { id: 'grid' }), h('footer', {}, h('div', { id: 'legend' }), h('button', { id: 'bin', class: 'btn', onclick: openBin }, icon('bin'), h('span', {})), h('p', { id: 'status', role: 'status' })), quickBar(), h('div', { id: 'dropbin', 'aria-hidden': 'true' }, icon('bin'), '拖到這裡刪除')),
     h('div', { id: 'shade', onclick: closeDay }), h('aside', { id: 'panel', 'aria-label': '當日內容' }));
   bindDrag($('#grid')); if (wide() && !S.day) S.day = S.today; built = null; render();
 }
-function receive(v) { S.posts = new Map(v.posts.map(p => [p.id, p])); S.series = v.series?.length ? v.series.map(withKeys) : SERIES; S.seriesReady = v.seriesReady ?? true; S.status = v.status; S.ready = v.ready; render(); }
+function receive(v) { S.posts = new Map(v.posts.map(p => [p.id, p])); S.series = seriesFrom(v.series); S.seriesReady = v.seriesReady ?? true; S.status = v.status; S.ready = v.ready; render(); }
 function login() {
   const msg = h('p', { class: 'err', role: 'alert' }), mail = h('input', { id: 'l-mail', type: 'email', autocomplete: 'username', required: true }), pw = h('input', { id: 'l-pw', type: 'password', autocomplete: 'current-password', required: true });
   const go = h('button', { class: 'btn main' }, '登入');
@@ -522,7 +557,7 @@ async function startClaude() {
   if (!db) { clearTimeout(slow); store = localStore(); shell(); store.start(receive); if (self.claude) toast('這次連不到雲端，內容先存在這台裝置'); return; }
   store = claudeStore(db); let open = false;
   store.start(v => {
-    if (!v.ready) return; if (!open) { open = true; clearTimeout(slow); S.series = v.series?.length ? v.series.map(withKeys) : SERIES; S.posts = new Map(v.posts.map(p => [p.id, p])); shell(); }
+    if (!v.ready) return; if (!open) { open = true; clearTimeout(slow); S.series = seriesFrom(v.series); S.posts = new Map(v.posts.map(p => [p.id, p])); shell(); }
     receive(v); if (v.sure) offerMove(v);
   }, e => toast(e?.code === 'quota_exceeded' ? '雲端空間滿了，請匯出備份後清空「刪除的貼文」' : /revoked|not_granted|capability/.test(e?.code) ? '連線中斷，請重新整理頁面' : '暫時存不到雲端，會自動再試'));
 }
