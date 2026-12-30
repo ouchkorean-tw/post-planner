@@ -27,6 +27,11 @@ await p.click('.review .seg button:has-text("YT長")');ok('time filled after cho
 await p.click('.review .foot .btn');await p.waitForTimeout(150);const n=(await all()).posts.find(x=>x.summary==='第一單元跟讀');ok('added as yellow and shown',n?.series==='yellow'&&n.time==='10:00'&&await p.locator(`[data-id="${n.id}"]`).count()===1&&await p.getAttribute('#views button:text-is("YT")','aria-pressed')==='true');
 await p.click('[aria-label="設定"]');await p.click('[aria-label="刪除黃色（遊戲）"]');await p.click('.ask .btn:has-text("刪除系列")');await p.waitForTimeout(80);await p.reload();await p.waitForSelector('#views');ok('deleted yellow stays deleted',!(await p.textContent('#legend')).includes('黃色'));
 ok('no overflow',await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+const u=await open({...devices['iPhone 13'],defaultBrowserType:undefined});const tally=()=>u.textContent('#tally b');
+const T0=await tally();ok('tally counts this month',T0==='3／5',T0);ok('done posts look done',await u.locator('.chip.done').count()===3&&await u.locator('.chip.done .prog svg').count()===3);
+await u.click('#views button:text-is("YT")');ok('tally hidden when nothing to count',await u.locator('#tally').isHidden());await u.click('#views button:text-is("全部")');
+await u.click('[data-id="t-4"]');await u.waitForTimeout(350);for(const k of ['dl','cover','sched'])await u.click(`.checks label:has([data-k=${k}])`);await u.waitForTimeout(80);ok('finishing turns grey',await tally()==='4／5'&&await u.locator('.chip.done[data-id="t-4"]').count()===1&&await u.locator('.tab.done').count()===1);await u.screenshot({path:SP+'/shots/done-day.png'});
+await u.click('.checks label:has([data-k=dl])');await u.waitForTimeout(80);ok('unticking turns it back',await tally()==='3／5'&&await u.locator('.chip.done[data-id="t-4"]').count()===0);
 const s=await open({viewport:{width:360,height:740},deviceScaleFactor:2,hasTouch:true});ok('urgent flag',(await s.locator('.hot').allTextContents()).some(x=>/^!\d\/\d$/.test(x)));await s.screenshot({path:SP+'/shots/yt-360.png'});
 ok('chip text not cut',await s.evaluate(()=>[...document.querySelectorAll('.chip .row')].every(r=>r.scrollWidth<=r.clientWidth+1)));
 const t=await open({viewport:{width:1180,height:820}});await t.click('[data-nav="1"]');await t.click('[data-id=yl]');await t.screenshot({path:SP+'/shots/yt-wide.png'});

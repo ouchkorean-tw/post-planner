@@ -25,6 +25,8 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .tools{display:flex;align-items:center}.tools .ib{width:40px}.tools .btn{background:none;border-color:#CDB876;padding:0 11px;min-height:36px;font-size:14px}
 #views{background:var(--butter);display:grid;grid-template-columns:repeat(4,1fr);gap:4px;padding:0 10px 8px}
 #views button{min-height:40px;border-radius:20px;font-size:15px;font-weight:700;color:#6B5C2C}#views [aria-pressed=true]{background:var(--ink);color:#fff}
+#tally{background:var(--butter);display:flex;align-items:center;gap:10px;padding:0 14px 9px;font-size:13px;color:#6B5C2C;white-space:nowrap}#tally b{color:var(--ink);font-size:14px;font-variant-numeric:tabular-nums}
+#tally i{flex:1;max-width:420px;height:7px;border-radius:4px;background:linear-gradient(var(--ink),var(--ink)) 0/calc(var(--p)*100%) 100% no-repeat #E6D48F}
 #others{padding:0 18px 4px;font-size:14px;color:var(--soft)}#others .link{margin-left:8px}
 .week,#grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
 .week{background:var(--butter);font-size:13px;font-weight:600;text-align:center;padding-bottom:6px;color:#6B5C2C;position:sticky;top:0;z-index:2}
@@ -42,7 +44,9 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .row{display:flex;flex-wrap:wrap;align-items:center;gap:0 3px;font-size:11px}
 .row b{color:var(--deep);font-size:13px;font-weight:800}.row .yt{font-size:11px;letter-spacing:-.04em;line-height:1.5}.row time{display:none}
 .prog{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
-.prog.ok{font-weight:800;color:var(--deep);font-size:12px}
+.prog.ok{width:17px;height:17px;border-radius:50%;background:#6A6478;color:#fff;display:grid;place-items:center;flex:none}.prog.ok svg{width:15px;height:15px;stroke-width:3.4}
+.chip.done,.tab.done{background:#ECEAF0;color:#6A6478;box-shadow:none}.chip.done b,.tab.done b{color:#6A6478}
+.tab .prog{display:inline-grid;vertical-align:-3px;margin-left:7px}.tab.done[aria-selected=true]{box-shadow:inset 0 0 0 2px var(--ink)}
 .hot,.key em{background:var(--ink);border-radius:7px;padding:0 4px;color:#fff!important;font-style:normal;font-weight:700}
 .sum{font-size:min(2.9vw,12px);font-weight:600;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .more{font-size:11px;color:var(--soft);text-align:center}
@@ -135,7 +139,7 @@ dialog::backdrop{background:#2e2a3b73}
 .login{max-width:360px;margin:0 auto;padding:16vh 24px 40px;display:grid;gap:16px}.login h1{font-size:30px;font-weight:800;margin-bottom:8px}
 
 @media(min-width:680px){
- #views{display:flex;padding:0 22px 10px}#views button{padding:0 22px}
+ #tally{padding:0 22px 10px}#views{display:flex;padding:0 22px 10px}#views button{padding:0 22px}
  .cell{min-height:118px;padding:0 5px 8px;gap:5px}.chip{padding:4px 7px 5px;border-radius:7px}.row{font-size:13px;gap:0 6px}.row b,.row .yt{font-size:14px;letter-spacing:0}.row time{display:inline;color:var(--deep)}.sum{font-size:14px}
  .top{padding-left:22px;padding-right:14px}#month b{font-size:40px}.tools .ib{width:44px}.num{justify-items:start;height:32px}footer{padding-left:22px}
  #panel{left:auto;top:0;width:440px;height:auto;border-radius:20px 0 0 20px;transform:translateX(100%);padding-top:env(safe-area-inset-top,0px)}

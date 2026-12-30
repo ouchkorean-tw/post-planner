@@ -44,7 +44,7 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat().filter(x => x != null && x !== false));
   return e;
 }
-const PATH = { left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', undo: 'M8 5L4 9l4 4M4 9h9a6 6 0 010 12h-3', gear: 'M4 7h9M18 7h2M4 17h2M11 17h9M13 7a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M6 17a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0', close: 'M6 6l12 12M18 6L6 18', bin: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', copy: 'M9 9h11v11H9zM15 9V4H4v11h5', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', plus: 'M12 5v14M5 12h14', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6' };
+const PATH = { left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', undo: 'M8 5L4 9l4 4M4 9h9a6 6 0 010 12h-3', gear: 'M4 7h9M18 7h2M4 17h2M11 17h9M13 7a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0M6 17a2.5 2.5 0 105 0 2.5 2.5 0 10-5 0', close: 'M6 6l12 12M18 6L6 18', bin: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5', copy: 'M9 9h11v11H9zM15 9V4H4v11h5', cal: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', plus: 'M12 5v14M5 12h14', up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6', check: 'M6.5 12.5l4 4 7.5-8.5' };
 function icon(n) {
   const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', PATH[n]); s.append(p); return s;
@@ -144,8 +144,8 @@ async function moveTo(id, date) {
 /* ---------- 月曆 ---------- */
 function chip(p) {
   const g = progress(p), s = seriesOf(p), hot = urgent(p);
-  return h('button', { class: 'chip', 'data-id': p.id, vars: tone(s?.color), 'aria-label': `${PLAT[p.platform]}，${nameOf(p)}，${g.ok ? '全部完成' : `完成 ${g.n}／${g.of}`}${hot ? '，快到期' : ''}` },
-    h('span', { class: 'row' }, h('b', { class: TAG[p.platform] && 'yt' }, tag(p.platform)), p.time && h('time', {}, p.time), h('span', { class: 'prog' + (g.ok ? ' ok' : hot ? ' hot' : '') }, g.ok ? '✓' : `${hot ? '!' : ''}${g.n}/${g.of}`)),
+  return h('button', { class: 'chip' + (g.ok ? ' done' : ''), 'data-id': p.id, vars: tone(s?.color), 'aria-label': `${PLAT[p.platform]}，${nameOf(p)}，${g.ok ? '全部完成' : `完成 ${g.n}／${g.of}`}${hot ? '，快到期' : ''}` },
+    h('span', { class: 'row' }, h('b', { class: TAG[p.platform] && 'yt' }, tag(p.platform)), p.time && h('time', {}, p.time), h('span', { class: 'prog' + (g.ok ? ' ok' : hot ? ' hot' : '') }, g.ok ? icon('check') : `${hot ? '!' : ''}${g.n}/${g.of}`)),
     h('span', { class: 'sum' }, p.summary || '未填重點'));
 }
 function renderCal() {
@@ -154,6 +154,9 @@ function renderCal() {
   $('#month').replaceChildren(h('b', {}, `${m}月`), h('span', {}, y));
   const by = {}; for (const p of live().filter(seen)) (by[p.date] ??= []).push(p);
   $('#views').replaceChildren(...VIEWS.map(([k, v]) => h('button', { 'aria-pressed': String(k === S.view), onclick: () => setView(k) }, v)));
+  const mine = live().filter(p => seen(p) && p.date.startsWith(S.month)), fin = mine.filter(p => progress(p).ok).length;
+  $('#tally').hidden = !mine.length;
+  $('#tally').replaceChildren(h('span', {}, `${m}月已完成 `, h('b', {}, `${fin}／${mine.length}`)), h('i', { vars: { '--p': fin / (mine.length || 1) } }));
   $('#grid').replaceChildren(...D.monthDays(S.month).map((d, i) => {
     const list = (by[d] || []).sort(byTime), day = +d.slice(8), max = 4;
     return h('div', { class: 'cell' + (d.slice(0, 7) !== S.month ? ' out' : '') + (d === S.today ? ' today' : '') + (d === S.day ? ' sel' : '') + (i % 7 > 4 ? ' end' : ''), 'data-date': d },
@@ -162,7 +165,7 @@ function renderCal() {
   }));
   $('#legend').replaceChildren(
     h('div', {}, S.series.map(s => h('span', { class: 'key', vars: tone(s.color) }, h('i', {}), s.name))),
-    h('div', {}, shownPlats().map(([k, v]) => h('span', { class: 'key' }, h('b', {}, tag(k)), v)), h('span', { class: 'key' }, h('em', {}, '!2/5'), `${SOON} 天內要發，還沒完成`)));
+    h('div', {}, shownPlats().map(([k, v]) => h('span', { class: 'key' }, h('b', {}, tag(k)), v)), h('span', { class: 'key' }, h('span', { class: 'prog ok' }, icon('check')), '全部完成'), h('span', { class: 'key' }, h('em', {}, '!2/5'), `${SOON} 天內要發，還沒完成`)));
   const st = { synced: '已同步', saving: '同步中…', offline: '離線，連線後會自動同步', local: '只存在這台裝置', memory: '無法儲存，關閉後會消失', stuck: '連線中斷，請重新整理頁面' }[S.status] || '載入中…';
   $('#status').textContent = st; $('#status').dataset.s = S.status;
   $('#undo').disabled = !S.undo.length;
@@ -227,7 +230,7 @@ function renderPanel() {
   if (built !== key) { build(panel); built = key; }
   const n = D.diffDays(S.day, S.today);
   $('#dayTitle').replaceChildren(D.short(S.day), h('small', {}, n === 0 ? '今天' : n === 1 ? '明天' : n > 0 ? `${n} 天後` : `${-n} 天前`));
-  $('#tabs').replaceChildren(...list.map(p => h('button', { class: 'tab', role: 'tab', 'aria-selected': String(p.id === S.post), vars: tone(seriesOf(p)?.color), onclick: () => { flush(); S.post = p.id; render(); } }, h('b', {}, tag(p.platform)), nameOf(p))));
+  $('#tabs').replaceChildren(...list.map(p => h('button', { class: 'tab' + (progress(p).ok ? ' done' : ''), role: 'tab', 'aria-selected': String(p.id === S.post), vars: tone(seriesOf(p)?.color), onclick: () => { flush(); S.post = p.id; render(); } }, h('b', {}, tag(p.platform)), nameOf(p), progress(p).ok && h('span', { class: 'prog ok', role: 'img', 'aria-label': '全部完成' }, icon('check')))));
   const hid = onAll(S.day).filter(p => !seen(p));
   $('#others').hidden = !hid.length;
   $('#others').replaceChildren(`另外還有 ${hid.length} 則（${VIEWS.filter(v => hid.some(p => groupOf(p.platform) === v)).map(v => v[1]).join('、')}）`, h('button', { class: 'link', onclick: () => setView('all') }, '顯示全部'));
@@ -470,7 +473,7 @@ async function bring(v) {
 /* ---------- 拖曳 ---------- */
 let drag = null, swallow = false;
 function lift(el, x, y) {
-  const r = el.getBoundingClientRect(), g = el.cloneNode(true); g.className = 'chip ghost'; g.style.width = Math.max(r.width, 84) + 'px'; document.body.append(g);
+  const r = el.getBoundingClientRect(), g = el.cloneNode(true); g.classList.add('ghost'); g.style.width = Math.max(r.width, 84) + 'px'; document.body.append(g);
   drag = { id: el.dataset.id, g, over: null, x, y, navAt: 0, raf: 0 }; document.body.classList.add('dragging'); el.classList.add('lifted'); navigator.vibrate?.(12);
   const tick = () => { if (!drag) return; const v = innerHeight, k = drag.bin ? 0 : drag.y < 90 ? drag.y - 90 : drag.y > v - 140 ? drag.y - v + 140 : 0; if (k) { scrollBy(0, k / 6); aim(); } if (drag.nav && Date.now() - drag.navAt > 650) { drag.navAt = Date.now(); shift(drag.nav); } drag.raf = requestAnimationFrame(tick); };
   carry(x, y); tick();
@@ -519,7 +522,7 @@ function shell() {
       h('header', { class: 'top' }, h('h1', { id: 'month' }),
         h('div', { class: 'tools' }, h('button', { class: 'ib', 'data-nav': -1, 'aria-label': '上個月', onclick: () => shift(-1) }, icon('left')), h('button', { class: 'btn', onclick: () => { S.month = D.today().slice(0, 7); renderCal(); } }, '今天'), h('button', { class: 'ib', 'data-nav': 1, 'aria-label': '下個月', onclick: () => shift(1) }, icon('right')),
           h('button', { class: 'ib', id: 'undo', 'aria-label': '復原', onclick: undo }, icon('undo')), h('button', { class: 'ib', 'aria-label': '設定', onclick: settings }, icon('gear')))),
-      h('div', { id: 'views', role: 'group', 'aria-label': '要看哪個平台' }),
+      h('div', { id: 'views', role: 'group', 'aria-label': '要看哪個平台' }), h('p', { id: 'tally', hidden: true }),
       h('div', { class: 'week', 'aria-hidden': 'true' }, D.WEEK.map(w => h('span', {}, w))),
       h('div', { id: 'grid' }), h('footer', {}, h('div', { id: 'legend' }), h('button', { id: 'bin', class: 'btn', onclick: openBin }, icon('bin'), h('span', {})), h('p', { id: 'status', role: 'status' })), quickBar(), h('div', { id: 'dropbin', 'aria-hidden': 'true' }, icon('bin'), '拖到這裡刪除')),
     h('div', { id: 'shade', onclick: closeDay }), h('aside', { id: 'panel', 'aria-label': '當日內容' }));
