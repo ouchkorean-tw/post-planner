@@ -1,4 +1,5 @@
 import { addMonths, today } from './dates.js';
+// 便利貼的 op 多帶 note:true，存在另一個清單。
 // ops: {type:'create',doc} | {type:'patch',id,patch} | {type:'remove',id}，一次 commit 全部成功或全部不成功
 export const KEY = 'ouch-post-planner-v1';
 
@@ -8,8 +9,9 @@ export function readLocal() {
 }
 export function clearLocal() { try { localStorage.removeItem(KEY); } catch {} }
 
-function apply(map, ops) {
+function apply(map, ops, note = false) {
   for (const o of ops) {
+    if (!!o.note !== note) continue;
     if (o.type === 'create') map.set(o.doc.id, o.doc);
     else if (o.type === 'remove') map.delete(o.id);
     else if (map.has(o.id)) map.set(o.id, { ...map.get(o.id), ...o.patch });
@@ -20,11 +22,12 @@ function apply(map, ops) {
 export function localStore() {
   let data = readLocal(), cb = () => {};
   const save = () => { let ok = true; try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { ok = false; } emit(ok); };
-  const emit = (ok = true) => cb({ posts: data.posts, series: data.series, status: ok ? 'local' : 'memory', ready: true });
+  const emit = (ok = true) => cb({ posts: data.posts, notes: data.notes || [], series: data.series, status: ok ? 'local' : 'memory', ready: true });
   return {
+    notes: true,
     start(fn) { cb = fn; emit(); addEventListener('storage', e => { if (e.key === KEY) { data = readLocal(); emit(); } }); },
     commit(ops) {
-      data = { ...data, posts: [...apply(new Map(data.posts.map(p => [p.id, p])), ops).values()] }; save();
+      data = { ...data, posts: [...apply(new Map(data.posts.map(p => [p.id, p])), ops).values()], notes: [...apply(new Map((data.notes || []).map(n => [n.id, n])), ops, true).values()] }; save();
     },
     setSeries(series) { data = { ...data, series }; save(); },
   };
@@ -39,9 +42,11 @@ export async function cloudStore(config, emulator) {
   // 還沒確認寫入的修改。Firestore 的快照會晚一點才到，先疊上去，緊接著的修改才不會拿到舊資料
   const waiting = new Set();
   const col = () => F.collection(db, 'users', uid, 'posts');
+  const noteCol = () => F.collection(db, 'users', uid, 'notes');
   const setRef = () => F.doc(db, 'users', uid, 'meta', 'settings');
   const caught = p => p.catch(e => { console.error(e); fail(e); });
   return {
+    notes: true,
     onUser: fn => A.onAuthStateChanged(auth, u => { uid = u?.uid ?? null; fn(u); }),
     login: (e, p) => A.signInWithEmailAndPassword(auth, e, p),
     reset: e => A.sendPasswordResetEmail(auth, e),
@@ -49,11 +54,13 @@ export async function cloudStore(config, emulator) {
     stop() { stops.forEach(f => f()); stops = []; },
     start(fn, onFail) {
       this.stop(); fail = onFail; waiting.clear();
-      const s = { posts: [], series: null, ready: false, seriesReady: false };
-      const meta = {}, sets = {};
+      const s = { posts: [], notes: [], series: null, ready: false, seriesReady: false };
+      const meta = {}, sets = {}; let notes = [];
       emit = () => {
         const map = new Map(Object.values(sets).flat().map(p => [p.id, p])); for (const w of waiting) apply(map, w);
         s.posts = [...map.values()];
+        const nm = new Map(notes.map(n => [n.id, n])); for (const w of waiting) apply(nm, w, true);
+        s.notes = [...nm.values()];
         const m = Object.values(meta);
         s.status = m.some(x => x.fromCache) ? 'offline' : waiting.size || m.some(x => x.hasPendingWrites) ? 'saving' : 'synced';
         fn({ ...s });
@@ -72,6 +79,7 @@ export async function cloudStore(config, emulator) {
         return chain = Promise.all([chain, more]);
       };
       stops.push(
+        F.onSnapshot(noteCol(), o, q => { notes = q.docs.map(d => ({ ...d.data(), id: d.id })); meta.n = q.metadata; emit(); }, onFail),
         F.onSnapshot(setRef(), o, d => { s.series = d.exists() ? d.data().series : null; s.seriesReady = d.exists() || !d.metadata.fromCache; meta.s = d.metadata; emit(); }, onFail),
       );
     },
@@ -79,7 +87,7 @@ export async function cloudStore(config, emulator) {
       for (let i = 0; i < ops.length; i += 400) {
         const b = F.writeBatch(db), part = ops.slice(i, i + 400);
         for (const o of part) {
-          const ref = F.doc(col(), o.type === 'create' ? o.doc.id : o.id);
+          const ref = F.doc(o.note ? noteCol() : col(), o.type === 'create' ? o.doc.id : o.id);
           if (o.type === 'create') b.set(ref, o.doc); else if (o.type === 'remove') b.delete(ref); else b.update(ref, o.patch);
         }
         waiting.add(part);

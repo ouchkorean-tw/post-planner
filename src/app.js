@@ -27,7 +27,7 @@ function saveSeries(list) { S.series = list.map(s => ({ ...s, gen: 2 })); store.
 const VIEW = 'ouch-post-planner-view';
 const savedView = () => { try { const v = localStorage.getItem(VIEW); return VIEWS.some(x => x[0] === v) ? v : 'all'; } catch { return 'all'; } };
 
-const S = { view: savedView(), posts: new Map(), series: SERIES, seriesReady: true, ready: false, status: '', month: D.today().slice(0, 7), day: null, post: null, undo: [], today: D.today() };
+const S = { view: savedView(), notes: new Map(), posts: new Map(), series: SERIES, seriesReady: true, ready: false, status: '', month: D.today().slice(0, 7), day: null, post: null, undo: [], today: D.today() };
 let store, cloud = null, saver = null, root = document.getElementById('app');
 const $ = s => document.querySelector(s);
 
@@ -86,12 +86,13 @@ const wide = () => matchMedia('(min-width:1024px)').matches;
 const newId = () => crypto.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
 
 /* ---------- 變更與復原 ---------- */
+const where = o => o.note ? S.notes : S.posts;
 function commit(ops, label, undoable = true) {
   const back = ops.map(o => {
-    const cur = S.posts.get(o.id ?? o.doc.id);
-    if (o.type === 'create') return { type: 'remove', id: o.doc.id };
-    if (o.type === 'remove') return { type: 'create', doc: cur };
-    return { type: 'patch', id: o.id, patch: Object.fromEntries(Object.keys(o.patch).map(k => [k, cur[k] ?? null])) };
+    const note = o.note, cur = where(o).get(o.id ?? o.doc.id);
+    if (o.type === 'create') return { type: 'remove', note, id: o.doc.id };
+    if (o.type === 'remove') return { type: 'create', note, doc: cur };
+    return { type: 'patch', note, id: o.id, patch: Object.fromEntries(Object.keys(o.patch).map(k => [k, cur[k] ?? null])) };
   }).reverse();
   if (undoable) { S.undo.push({ ops: back, label }); if (S.undo.length > 50) S.undo.shift(); }
   store.commit(ops);
@@ -100,7 +101,7 @@ function commit(ops, label, undoable = true) {
 }
 function undo() {
   flush(); const u = S.undo.pop(); if (!u) return;
-  const ops = (u.make ? u.make() : u.ops).filter(o => o.type === 'create' || S.posts.has(o.id));
+  const ops = (u.make ? u.make() : u.ops).filter(o => o.type === 'create' || where(o).has(o.id));
   if (ops.length) store.commit(ops);
   toast('已復原'); render();
 }
@@ -220,6 +221,77 @@ async function copy(text, btn) {
 }
 
 let built = null, sync = [];
+/* ---------- 便利貼 ---------- */
+const NOTE_OPEN = 'ouch-post-planner-note';
+let drawNotes = null;
+function noteBoard() {
+  let open = false; try { open = localStorage.getItem(NOTE_OPEN) === '1'; } catch {}
+  const rows = new Map(); let moving = null, skip = false;
+  const todo = () => [...S.notes.values()].filter(n => !n.done).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+  const done = () => [...S.notes.values()].filter(n => n.done).sort((a, b) => b.doneAt - a.doneAt);
+  const save = (id, patch) => S.notes.has(id) && store.commit([{ type: 'patch', note: true, id, patch }]);
+  const add = lines => {
+    const t0 = Date.now(), top = Math.max(0, ...[...S.notes.values()].map(n => n.order));
+    const docs = lines.map(x => x.trim()).filter(Boolean).map((text, i) => ({ id: newId(), text, done: false, doneAt: 0, order: top + 1 + i, createdAt: t0 + i }));
+    if (docs.length) store.commit(docs.map(doc => ({ type: 'create', note: true, doc })));
+  };
+  const row = id => {
+    const cur = () => S.notes.get(id);
+    const box = h('input', { type: 'checkbox', onchange: () => save(id, { done: box.checked, doneAt: box.checked ? Date.now() : 0 }) });
+    const text = h('button', { class: 'ntext', onclick: () => { if (!skip) edit(); } });
+    const el = h('div', { class: 'nrow' }, h('label', {}, box), text, h('button', { class: 'ib', 'aria-label': '刪除', onclick: () => commit([{ type: 'remove', note: true, id }], '已刪除待辦') }, icon('close')));
+    const edit = () => {
+      const was = cur().text, f = h('input', { class: 'nedit', value: was, 'aria-label': '修改待辦', enterkeyhint: 'done', autocomplete: 'off' }); let over = false;
+      const end = keep => { if (over) return; over = true; const v = f.value.trim(); wrap.replaceWith(text); if (keep && v && v !== was) save(id, { text: v }); };
+      // 用表單送出，注音選字時按的 Enter 才不會被當成完成
+      const wrap = h('form', { onsubmit: e => { e.preventDefault(); end(true); } }, f);
+      f.addEventListener('blur', () => end(true)); f.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); end(false); } });
+      text.replaceWith(wrap); f.focus();
+    };
+    return { el, set(n) { box.checked = n.done; box.setAttribute('aria-label', n.text); text.textContent = n.text; el.dataset.note = id; el.classList.toggle('done', n.done); } };
+  };
+  const list = h('div', { class: 'nlist' }), old = h('div', { class: 'nlist' });
+  const field = h('input', { id: 'n-new', placeholder: '寫下一件事，按 Enter', 'aria-label': '新增待辦', autocomplete: 'off', enterkeyhint: 'enter', onpaste: e => { const t = (e.clipboardData?.getData('text') || '').split(/\r?\n/).filter(x => x.trim()); if (t.length > 1) { e.preventDefault(); add(t); } } });
+  const form = h('form', { class: 'nadd', onsubmit: e => { e.preventDefault(); add([field.value]); field.value = ''; field.focus(); } }, field, h('button', { class: 'btn' }, '加入'));
+  const info = h('span', {}), clear = h('button', { class: 'link', onclick: () => { const d = done(); if (d.length) commit(d.map(n => ({ type: 'remove', note: true, id: n.id })), `已清掉 ${d.length} 件`); } });
+  const head = h('button', { class: 'nhead', onclick: () => { open = !open; try { localStorage.setItem(NOTE_OPEN, open ? '1' : ''); } catch {} draw(); } }, h('b', {}, '便利貼'), info, icon('down'));
+  const body = h('div', { class: 'nbody' }, list, form, old, clear), box = h('section', { id: 'note', 'aria-label': '便利貼' }, head, body);
+  const fill = (into, items) => items.forEach((n, i) => { if (!rows.has(n.id)) rows.set(n.id, row(n.id)); const r = rows.get(n.id); r.set(n); if (into.children[i] !== r.el) into.insertBefore(r.el, into.children[i] || null); });
+  const draw = () => {
+    if (moving) return; const t = todo(), d = done();
+    for (const [id, r] of rows) if (!S.notes.has(id)) { r.el.remove(); rows.delete(id); }
+    fill(list, t); fill(old, d);
+    info.textContent = t.length ? `還有 ${t.length} 件${open ? '' : '｜' + t[0].text}` : d.length ? '都做完了' : '記下發文以外的事';
+    body.hidden = !open; box.classList.toggle('open', open); head.setAttribute('aria-expanded', String(open));
+    clear.hidden = !d.length; clear.textContent = `清掉已完成（${d.length}）`;
+  };
+
+  // 排順序：手機長按，電腦直接拖
+  const lift = el => { moving = el; el.classList.add('moving'); navigator.vibrate?.(12); };
+  const carry = y => { const next = [...list.children].find(c => c !== moving && (r => y < r.top + r.height / 2)(c.getBoundingClientRect())); if (moving.nextElementSibling !== (next || null)) list.insertBefore(moving, next || null); };
+  const drop = ok => {
+    const el = moving, id = el.dataset.note, at = e => S.notes.get(e?.dataset.note)?.order, a = at(el.previousElementSibling), b = at(el.nextElementSibling); el.classList.remove('moving'); moving = null;
+    const order = a == null ? (b ?? 1) - 1 : b == null ? a + 1 : (a + b) / 2, moved = todo().map(n => n.id).join() !== [...list.children].map(e => e.dataset.note).join();
+    if (ok && moved) save(id, { order }); draw();
+  };
+  const grab = e => { const el = e.target.closest('.nrow'); return el && el.parentNode === list && !e.target.closest('label,.ib,form') ? el : null; };
+  list.addEventListener('touchstart', e => {
+    const el = grab(e); if (!el || e.touches.length > 1 || moving) return; const t0 = e.touches[0], node = e.target, timer = setTimeout(() => lift(el), 380);
+    const mv = ev => { const t = ev.touches[0]; if (moving) { ev.preventDefault(); carry(t.clientY); } else if (Math.hypot(t.clientX - t0.clientX, t.clientY - t0.clientY) > 9) end(); };
+    const up = ev => { if (moving) { ev.preventDefault(); drop(ev.type === 'touchend'); } end(); };
+    const end = () => { clearTimeout(timer); node.removeEventListener('touchmove', mv); node.removeEventListener('touchend', up); node.removeEventListener('touchcancel', up); };
+    node.addEventListener('touchmove', mv, { passive: false }); node.addEventListener('touchend', up, { passive: false }); node.addEventListener('touchcancel', up);
+  }, { passive: true });
+  list.addEventListener('pointerdown', e => {
+    const el = grab(e); if (!el || e.pointerType === 'touch' || e.button) return; const y0 = e.clientY;
+    const mv = ev => { if (!moving && Math.abs(ev.clientY - y0) > 6) lift(el); if (moving) carry(ev.clientY); };
+    const up = ev => { if (moving) { skip = true; setTimeout(() => skip = false); drop(ev.type === 'pointerup'); } removeEventListener('pointermove', mv); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); };
+    addEventListener('pointermove', mv); addEventListener('pointerup', up); addEventListener('pointercancel', up);
+  });
+  list.addEventListener('contextmenu', e => grab(e) && e.preventDefault());
+  drawNotes = draw; draw(); return box;
+}
+
 function renderPanel() {
   const panel = $('#panel'), open = !!S.day;
   document.body.classList.toggle('open', open); panel.inert = !open;
@@ -430,7 +502,7 @@ function settings() {
   const file = h('input', { type: 'file', accept: '.json,application/json', hidden: true, onchange: async () => {
     const f = file.files[0]; file.value = ''; if (!f) return;
     let v; try { v = clean(JSON.parse(await f.text())); } catch { return toast('這不是發文進度表的備份檔'); }
-    if (!await ask('匯入備份？', `備份裡有 ${v.posts.length} 則。同一則會換成備份的內容，其他的會保留。`, [['y', '匯入', 'btn main']])) return;
+    if (!await ask('匯入備份？', `備份裡有 ${v.posts.length} 則${v.notes.length ? `、便利貼 ${v.notes.length} 件` : ''}。同一則會換成備份的內容，其他的會保留。`, [['y', '匯入', 'btn main']])) return;
     bring(v); d.close();
   } });
   const d = h('dialog', { class: 'set', 'aria-label': '設定' },
@@ -446,7 +518,7 @@ function settings() {
 async function backup() {
   flush();
   if (cloud) { if (S.status === 'offline') return toast('請先連上網路再匯出，才不會漏掉以前的內容'); await older(ALL); }
-  const name = `發文進度備份_${S.today}.json`, data = JSON.stringify({ app: 'post-planner', version: 1, series: S.series, posts: [...S.posts.values()] }, null, 1);
+  const name = `發文進度備份_${S.today}.json`, data = JSON.stringify({ app: 'post-planner', version: 1, series: S.series, posts: [...S.posts.values()], notes: [...S.notes.values()] }, null, 1);
   if (CLAUDE) {
     if (!saver) return toast('這裡不能下載，請用電腦或手機的瀏覽器打開再匯出');
     return saver.save({ filename: name, data }).then(() => toast('備份已匯出'), e => { if (e?.code !== 'declined') toast(e?.code === 'rate_limited' ? '請等一下再按一次' : '這裡不能下載，請用電腦的瀏覽器打開再匯出'); });
@@ -461,13 +533,15 @@ function clean(v) {
   const posts = v.posts.map(p => { if (!/^[\w-]{1,80}$/.test(p.id) || !/^\d{4}-\d\d-\d\d$/.test(p.date) || !D.valid(...D.parts(p.date))) throw 0; return { id: p.id, date: p.date, time: /^\d\d:\d\d$/.test(p.time) ? p.time : '', platform: Object.hasOwn(PLAT, p.platform) ? p.platform : 'G', series: str(p.series), summary: str(p.summary), caption: str(p.caption), notes: str(p.notes), done: sub(p.done), skip: sub(p.skip), createdAt: +p.createdAt || 0, deletedAt: +p.deletedAt || null,
     ...(Array.isArray(p.texts) && p.texts.length && { texts: p.texts.map((b, i) => ({ id: str(b?.id) || 'b' + i, name: str(b?.name), text: str(b?.text) })) }) }; });
   const series = Array.isArray(v.series) ? v.series.filter(s => str(s?.id) && /^#[0-9a-f]{6}$/i.test(s.color)).map(s => ({ id: s.id, name: str(s.name), color: s.color, ...(Array.isArray(s.keys) && { keys: s.keys.map(str).filter(Boolean) }) })) : [];
-  return { posts, series };
+  const notes = (Array.isArray(v.notes) ? v.notes : []).filter(n => /^[\w-]{1,80}$/.test(n?.id) && str(n.text)).map(n => ({ id: n.id, text: n.text, done: n.done === true, doneAt: +n.doneAt || 0, order: +n.order || 0, createdAt: +n.createdAt || 0 }));
+  return { posts, series, notes };
 }
 async function bring(v) {
   await older(ALL);
   const extra = v.series.filter(s => !S.series.some(x => x.id === s.id));
   if (extra.length && S.seriesReady) saveSeries([...S.series, ...extra.map(withKeys)]);
-  built = null; commit(v.posts.map(p => S.posts.has(p.id) ? { type: 'patch', id: p.id, patch: (({ id, ...r }) => r)(p) } : { type: 'create', doc: p }), `已匯入 ${v.posts.length} 則`); render();
+  const put = (have, note) => x => have.has(x.id) ? { type: 'patch', note, id: x.id, patch: (({ id, ...r }) => r)(x) } : { type: 'create', note, doc: x };
+  built = null; commit([...v.posts.map(put(S.posts, false)), ...(store.notes ? v.notes.map(put(S.notes, true)) : [])], `已匯入 ${v.posts.length} 則${v.notes.length && store.notes ? `、便利貼 ${v.notes.length} 件` : ''}`); render();
 }
 
 /* ---------- 拖曳 ---------- */
@@ -515,20 +589,20 @@ function bindDrag(grid) {
 
 /* ---------- 畫面 ---------- */
 function shift(n) { S.month = D.addMonths(S.month, n); renderCal(); if (drag) aim(); }
-function render() { if (!$('#grid')) return; S.today = D.today(); if (!drag) renderCal(); renderPanel(); drawBin?.(); }
+function render() { if (!$('#grid')) return; S.today = D.today(); if (!drag) renderCal(); renderPanel(); drawBin?.(); drawNotes?.(); }
 function shell() {
   root.replaceChildren(
     h('div', { id: 'main' },
       h('header', { class: 'top' }, h('h1', { id: 'month' }),
         h('div', { class: 'tools' }, h('button', { class: 'ib', 'data-nav': -1, 'aria-label': '上個月', onclick: () => shift(-1) }, icon('left')), h('button', { class: 'btn', onclick: () => { S.month = D.today().slice(0, 7); renderCal(); } }, '今天'), h('button', { class: 'ib', 'data-nav': 1, 'aria-label': '下個月', onclick: () => shift(1) }, icon('right')),
           h('button', { class: 'ib', id: 'undo', 'aria-label': '復原', onclick: undo }, icon('undo')), h('button', { class: 'ib', 'aria-label': '設定', onclick: settings }, icon('gear')))),
-      h('div', { id: 'views', role: 'group', 'aria-label': '要看哪個平台' }), h('p', { id: 'tally', hidden: true }),
+      h('div', { id: 'views', role: 'group', 'aria-label': '要看哪個平台' }), h('p', { id: 'tally', hidden: true }), store.notes && noteBoard(),
       h('div', { class: 'week', 'aria-hidden': 'true' }, D.WEEK.map(w => h('span', {}, w))),
       h('div', { id: 'grid' }), h('footer', {}, h('div', { id: 'legend' }), h('button', { id: 'bin', class: 'btn', onclick: openBin }, icon('bin'), h('span', {})), h('p', { id: 'status', role: 'status' })), quickBar(), h('div', { id: 'dropbin', 'aria-hidden': 'true' }, icon('bin'), '拖到這裡刪除')),
     h('div', { id: 'shade', onclick: closeDay }), h('aside', { id: 'panel', 'aria-label': '當日內容' }));
   bindDrag($('#grid')); if (wide() && !S.day) S.day = S.today; built = null; render();
 }
-function receive(v) { S.posts = new Map(v.posts.map(p => [p.id, p])); S.series = seriesFrom(v.series); S.seriesReady = v.seriesReady ?? true; S.status = v.status; S.ready = v.ready; render(); }
+function receive(v) { S.notes = new Map((v.notes || []).map(n => [n.id, n])); S.posts = new Map(v.posts.map(p => [p.id, p])); S.series = seriesFrom(v.series); S.seriesReady = v.seriesReady ?? true; S.status = v.status; S.ready = v.ready; render(); }
 function login() {
   const msg = h('p', { class: 'err', role: 'alert' }), mail = h('input', { id: 'l-mail', type: 'email', autocomplete: 'username', required: true }), pw = h('input', { id: 'l-pw', type: 'password', autocomplete: 'current-password', required: true });
   const go = h('button', { class: 'btn main' }, '登入');
@@ -547,8 +621,8 @@ const EMU = typeof __EMU__ !== 'undefined' && __EMU__;
 if ('serviceWorker' in navigator && !CLAUDE) navigator.serviceWorker.register('sw.js').catch(() => {});
 let asked = false;
 function offerMove(v) { // 開始同步前存在這台裝置的內容
-  const old = readLocal(); if (asked || !(old.posts.length || old.series)) return; asked = true;
-  const move = async () => { const c = clean({ posts: old.posts, series: old.series || [] }); if (!v.series && c.series.length) { S.series = c.series.map(withKeys); store.setSeries(S.series); } if (c.posts.length) await bring(c); clearLocal(); };
+  const old = readLocal(); if (asked || !(old.posts.length || old.series || old.notes?.length)) return; asked = true;
+  const move = async () => { const c = clean({ posts: old.posts, series: old.series || [], notes: old.notes }); if (!v.series && c.series.length) { S.series = c.series.map(withKeys); store.setSeries(S.series); } if (c.posts.length || c.notes.length) await bring(c); clearLocal(); };
   if (!old.posts.length) return move();
   ask('把這台裝置的內容搬到雲端？', `這台裝置原本存了 ${old.posts.length} 則。搬過去之後，手機和電腦都看得到。`, [['y', '搬到雲端', 'btn main']]).then(a => a && move());
 }
@@ -569,7 +643,7 @@ if (CLAUDE) startClaude();
 else if (config) {
   cloud = store = await cloudStore(config, EMU);
   cloud.onUser(u => {
-    S.undo = []; S.day = S.post = null; S.posts = new Map(); S.status = '';
+    S.undo = []; S.day = S.post = null; S.posts = new Map(); S.notes = new Map(); S.status = '';
     if (!u) { cloud.stop(); return login(); }
     shell();
     cloud.start(v => { receive(v); if (v.status === 'synced') offerMove(v); },
