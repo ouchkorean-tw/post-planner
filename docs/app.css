@@ -35,6 +35,12 @@ svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .nrow .ntext{flex:1;text-align:left;padding:10px 4px;line-height:1.4;overflow-wrap:anywhere;font-weight:600}.nrow form{flex:1}.nrow .ib{width:40px;flex:none;color:#6B5C2C}.nrow .ib svg{width:17px;height:17px}
 .nrow.done .ntext{color:#6A6478;text-decoration:line-through;font-weight:400}.nrow.done [type=checkbox]{accent-color:#8D8799}
 .nrow.moving{background:#FFF1BF;box-shadow:0 4px 12px #2e2a3b40;position:relative;z-index:1}
+.ndate{flex:none;min-width:36px;height:44px;padding:0 4px;color:#6B5C2C;font-size:13px;font-weight:600;white-space:nowrap}.ndate svg{width:18px;height:18px;display:block;margin:auto}.ndate.set{text-decoration:underline;text-underline-offset:3px}.ndate.late{color:#A3263F;font-weight:800}.done .ndate{color:#6A6478;text-decoration:none}
+.todo{display:flex;align-items:center;gap:3px;height:17px;padding:0 3px;border-radius:3px;background:#FFE27A;font-size:10.5px;font-weight:600;line-height:17px;white-space:nowrap;overflow:hidden;flex:none}
+.todo i{width:8px;height:8px;border:1.5px solid var(--ink);border-radius:2px;background:#fff;flex:none}.todo span{flex:1;overflow:hidden}.todo.late{background:#B3314A;color:#fff}.cell.out .todo{opacity:.55}
+#tasks{margin:2px 18px 10px;padding:0 12px;background:#FFE27A;border-radius:4px;max-height:30svh;overflow-y:auto;flex:none}
+#tasks label{display:flex;align-items:center;gap:12px;min-height:46px;padding:6px 0;font-weight:600;line-height:1.4;cursor:pointer}#tasks label+label{border-top:1px solid #E5C65A}#tasks span{flex:1;overflow-wrap:anywhere}#tasks em{font-style:normal;font-size:13px;font-weight:800;color:#A3263F;flex:none}
+#tasks .done span{color:#6A6478;text-decoration:line-through;font-weight:400}#tasks .done input{accent-color:#8D8799}
 .nadd{display:flex;gap:8px;padding:10px 6px 10px 0}.nadd .btn{min-height:46px;border-radius:11px;border-color:#CDB876}.nadd input,.nedit{border-color:#CDB876!important}
 .nbody .link{color:#5E5124}
 #others{padding:0 18px 4px;font-size:14px;color:var(--soft)}#others .link{margin-left:8px}
@@ -150,7 +156,7 @@ dialog::backdrop{background:#2e2a3b73}
 
 @media(min-width:680px){
  #tally{padding:0 22px 10px}#note{padding:0 22px 12px}#note>*{max-width:560px}#views{display:flex;padding:0 22px 10px}#views button{padding:0 22px}
- .cell{min-height:118px;padding:0 5px 8px;gap:5px}.chip{padding:4px 7px 5px;border-radius:7px}.row{font-size:13px;gap:0 6px}.row b,.row .yt{font-size:14px;letter-spacing:0}.row time{display:inline;color:var(--deep)}.sum{font-size:14px}
+ .cell{min-height:118px;padding:0 5px 8px;gap:5px}.chip{padding:4px 7px 5px;border-radius:7px}.row{font-size:13px;gap:0 6px}.row b,.row .yt{font-size:14px;letter-spacing:0}.row time{display:inline;color:var(--deep)}.sum{font-size:14px}.todo{height:23px;line-height:23px;font-size:13px;gap:6px;padding:0 7px;border-radius:5px}.todo i{width:11px;height:11px}.todo span{text-overflow:ellipsis}
  .top{padding-left:22px;padding-right:14px}#month b{font-size:40px}.tools .ib{width:44px}.num{justify-items:start;height:32px}footer{padding-left:22px}
  #panel{left:auto;top:0;width:440px;height:auto;border-radius:20px 0 0 20px;transform:translateX(100%);padding-top:env(safe-area-inset-top,0px)}
 }

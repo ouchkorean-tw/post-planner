@@ -1,7 +1,7 @@
 import * as D from './dates.js';
 import { localStore, cloudStore, claudeStore, readLocal, clearLocal } from './store.js';
 import { firebaseConfig } from './config.js';
-import { parseQuick } from './quick.js';
+import { parseQuick, noteDate } from './quick.js';
 import { timeFor } from './times.js';
 import { dropSamples } from './samples.js';
 
@@ -27,7 +27,7 @@ function saveSeries(list) { S.series = list.map(s => ({ ...s, gen: 2 })); store.
 const VIEW = 'ouch-post-planner-view';
 const savedView = () => { try { const v = localStorage.getItem(VIEW); return VIEWS.some(x => x[0] === v) ? v : 'all'; } catch { return 'all'; } };
 
-const S = { view: savedView(), notes: new Map(), posts: new Map(), series: SERIES, seriesReady: true, ready: false, status: '', month: D.today().slice(0, 7), day: null, post: null, undo: [], today: D.today() };
+const S = { view: savedView(), notes: new Map(), oldNotes: new Set(), posts: new Map(), series: SERIES, seriesReady: true, ready: false, status: '', month: D.today().slice(0, 7), day: null, post: null, undo: [], today: D.today() };
 let store, cloud = null, saver = null, root = document.getElementById('app');
 const $ = s => document.querySelector(s);
 
@@ -161,7 +161,7 @@ function renderCal() {
   $('#grid').replaceChildren(...D.monthDays(S.month).map((d, i) => {
     const list = (by[d] || []).sort(byTime), day = +d.slice(8), max = 4;
     return h('div', { class: 'cell' + (d.slice(0, 7) !== S.month ? ' out' : '') + (d === S.today ? ' today' : '') + (d === S.day ? ' sel' : '') + (i % 7 > 4 ? ' end' : ''), 'data-date': d },
-      h('button', { class: 'num', 'aria-label': `${D.short(d)}，${list.length} 則` }, h('span', {}, day)),
+      h('button', { class: 'num', 'aria-label': `${D.short(d)}，${list.length} 則${todosOn(d).length ? `，待辦 ${todosOn(d).length} 件` : ''}` }, h('span', {}, day)), strip(d),
       list.slice(0, max).map(chip), list.length > max && h('span', { class: 'more' }, `還有 ${list.length - max} 則`));
   }));
   $('#legend').replaceChildren(
@@ -222,46 +222,80 @@ async function copy(text, btn) {
 
 let built = null, sync = [];
 /* ---------- 便利貼 ---------- */
+const md = d => d.slice(5).split('-').map(Number).join('/');
+const todos = () => [...S.notes.values()].filter(n => !n.done).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
+const late = n => !n.done && !!n.date && n.date < S.today;
+// 過期還沒做的算在今天
+const todosOn = date => { const t = todos(); return date === S.today ? [...t.filter(late), ...t.filter(n => n.date === date)] : t.filter(n => n.date === date && !late(n)); };
+// 還沒有日期欄位的舊待辦：從文字裡讀出來，等使用者下次改到它才一起存
+function readNotes(list) {
+  S.oldNotes = new Set();
+  return new Map((list || []).map(n => { if (n.date !== undefined) return [n.id, n]; S.oldNotes.add(n.id); const c = new Date(n.createdAt || Date.now()); return [n.id, { ...n, ...noteDate(n.text, D.make(c.getFullYear(), c.getMonth() + 1, c.getDate())) }]; }));
+}
+function notePatch(id, patch) { const n = S.notes.get(id); return { type: 'patch', note: true, id, patch: S.oldNotes.has(id) ? { text: n.text, date: n.date, ...patch } : patch }; }
+const tick = (id, done) => S.notes.has(id) && store.commit([notePatch(id, { done, doneAt: done ? Date.now() : 0 })]);
+// 格子很窄，開頭的「要先」「記得」不顯示，留位置給重點
+const brief = t => t.replace(/^(?:記得要?先?|要先)\s*(?=.{2})/, '');
+function strip(date) {
+  const t = todosOn(date); if (!t.length) return null;
+  return h('div', { class: 'todo' + (late(t[0]) ? ' late' : ''), title: t.map(n => n.text).join('、') }, h('i', {}), h('span', {}, brief(t[0].text)), t.length > 1 && h('b', {}, `+${t.length - 1}`));
+}
+function dayTasks(date) {
+  const list = [...todosOn(date), ...[...S.notes.values()].filter(n => n.done && n.date === date)];
+  return list.map(n => h('label', { class: n.done ? 'done' : '' }, h('input', { type: 'checkbox', checked: n.done, onchange: e => tick(n.id, e.target.checked) }), h('span', {}, n.text), late(n) && h('em', {}, `${md(n.date)} 過期`)));
+}
+function pickDate(n) {
+  let ym = (n.date || S.today).slice(0, 7); const cal = h('div', { class: 'mini' });
+  const set = date => { d.close(); if (date === n.date || !S.notes.has(n.id)) return; commit([notePatch(n.id, { date })], date ? `「${n.text}」放到 ${D.short(date)}` : `「${n.text}」不放在月曆上`); render(); };
+  const draw = () => cal.replaceChildren(...monthGrid(ym, n.date, x => todosOn(x).length, set, k => { ym = D.addMonths(ym, k); draw(); }));
+  const d = h('dialog', { class: 'ask', 'aria-label': '選日期' }, h('h2', {}, n.text), cal, h('div', { class: 'opts' }, n.date && h('button', { class: 'btn', onclick: () => set(null) }, '拿掉日期'), h('button', { class: 'btn quiet', onclick: () => d.close() }, '取消')));
+  d.addEventListener('close', () => d.remove()); d.addEventListener('click', e => e.target === d && d.close());
+  draw(); document.body.append(d); d.showModal();
+}
+const monthGrid = (ym, cur, has, pick, turn) => [
+  h('div', { class: 'mh' }, h('button', { class: 'ib', 'aria-label': '上個月', onclick: () => turn(-1) }, icon('left')), h('span', {}, ym.replace('-', ' 年 ').replace(' 0', ' ') + ' 月'), h('button', { class: 'ib', 'aria-label': '下個月', onclick: () => turn(1) }, icon('right'))),
+  h('div', { class: 'mg' }, D.WEEK.map(w => h('i', {}, w)), D.monthDays(ym).map(d => h('button', { class: (d.startsWith(ym) ? '' : 'out ') + (d === cur ? 'on ' : '') + (has(d) ? 'has' : ''), 'aria-label': D.short(d), onclick: () => pick(d) }, +d.slice(8))))];
 const NOTE_OPEN = 'ouch-post-planner-note';
 let drawNotes = null;
 function noteBoard() {
   let open = false; try { open = localStorage.getItem(NOTE_OPEN) === '1'; } catch {}
   const rows = new Map(); let moving = null, skip = false;
-  const todo = () => [...S.notes.values()].filter(n => !n.done).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
   const done = () => [...S.notes.values()].filter(n => n.done).sort((a, b) => b.doneAt - a.doneAt);
-  const save = (id, patch) => S.notes.has(id) && store.commit([{ type: 'patch', note: true, id, patch }]);
+  const save = (id, patch) => S.notes.has(id) && store.commit([notePatch(id, patch)]);
   const add = lines => {
     const t0 = Date.now(), top = Math.max(0, ...[...S.notes.values()].map(n => n.order));
-    const docs = lines.map(x => x.trim()).filter(Boolean).map((text, i) => ({ id: newId(), text, done: false, doneAt: 0, order: top + 1 + i, createdAt: t0 + i }));
+    const docs = lines.map(x => x.trim()).filter(Boolean).map((x, i) => ({ id: newId(), ...noteDate(x), done: false, doneAt: 0, order: top + 1 + i, createdAt: t0 + i }));
     if (docs.length) store.commit(docs.map(doc => ({ type: 'create', note: true, doc })));
   };
   const row = id => {
     const cur = () => S.notes.get(id);
-    const box = h('input', { type: 'checkbox', onchange: () => save(id, { done: box.checked, doneAt: box.checked ? Date.now() : 0 }) });
+    const box = h('input', { type: 'checkbox', onchange: () => tick(id, box.checked) });
     const text = h('button', { class: 'ntext', onclick: () => { if (!skip) edit(); } });
-    const el = h('div', { class: 'nrow' }, h('label', {}, box), text, h('button', { class: 'ib', 'aria-label': '刪除', onclick: () => commit([{ type: 'remove', note: true, id }], '已刪除待辦') }, icon('close')));
+    const when = h('button', { class: 'ndate', onclick: () => pickDate(cur()) });
+    const el = h('div', { class: 'nrow' }, h('label', {}, box), text, when, h('button', { class: 'ib', 'aria-label': '刪除', onclick: () => commit([{ type: 'remove', note: true, id }], '已刪除待辦') }, icon('close')));
     const edit = () => {
       const was = cur().text, f = h('input', { class: 'nedit', value: was, 'aria-label': '修改待辦', enterkeyhint: 'done', autocomplete: 'off' }); let over = false;
-      const end = keep => { if (over) return; over = true; const v = f.value.trim(); wrap.replaceWith(text); if (keep && v && v !== was) save(id, { text: v }); };
+      const end = keep => { if (over) return; over = true; const v = f.value.trim(); wrap.replaceWith(text); if (!keep || !v || v === was) return; const x = noteDate(v); save(id, { text: x.text, ...(x.date && { date: x.date }) }); };
       // 用表單送出，注音選字時按的 Enter 才不會被當成完成
       const wrap = h('form', { onsubmit: e => { e.preventDefault(); end(true); } }, f);
       f.addEventListener('blur', () => end(true)); f.addEventListener('keydown', e => { if (e.key === 'Escape') { e.stopPropagation(); end(false); } });
       text.replaceWith(wrap); f.focus();
     };
-    return { el, set(n) { box.checked = n.done; box.setAttribute('aria-label', n.text); text.textContent = n.text; el.dataset.note = id; el.classList.toggle('done', n.done); } };
+    return { el, set(n) { box.checked = n.done; box.setAttribute('aria-label', n.text); text.textContent = n.text; el.dataset.note = id; el.classList.toggle('done', n.done);
+      when.replaceChildren(n.date ? md(n.date) + (late(n) ? ' 過期' : '') : icon('cal')); when.className = 'ndate' + (n.date ? ' set' : '') + (late(n) ? ' late' : ''); when.setAttribute('aria-label', n.date ? `日期 ${D.short(n.date)}，點一下修改` : '放到月曆上'); } };
   };
   const list = h('div', { class: 'nlist' }), old = h('div', { class: 'nlist' });
-  const field = h('input', { id: 'n-new', placeholder: '寫下一件事，按 Enter', 'aria-label': '新增待辦', autocomplete: 'off', enterkeyhint: 'enter', onpaste: e => { const t = (e.clipboardData?.getData('text') || '').split(/\r?\n/).filter(x => x.trim()); if (t.length > 1) { e.preventDefault(); add(t); } } });
+  const field = h('input', { id: 'n-new', placeholder: '例如：1/9 確定PDF', 'aria-label': '新增待辦', autocomplete: 'off', enterkeyhint: 'enter', onpaste: e => { const t = (e.clipboardData?.getData('text') || '').split(/\r?\n/).filter(x => x.trim()); if (t.length > 1) { e.preventDefault(); add(t); } } });
   const form = h('form', { class: 'nadd', onsubmit: e => { e.preventDefault(); add([field.value]); field.value = ''; field.focus(); } }, field, h('button', { class: 'btn' }, '加入'));
   const info = h('span', {}), clear = h('button', { class: 'link', onclick: () => { const d = done(); if (d.length) commit(d.map(n => ({ type: 'remove', note: true, id: n.id })), `已清掉 ${d.length} 件`); } });
   const head = h('button', { class: 'nhead', onclick: () => { open = !open; try { localStorage.setItem(NOTE_OPEN, open ? '1' : ''); } catch {} draw(); } }, h('b', {}, '便利貼'), info, icon('down'));
   const body = h('div', { class: 'nbody' }, list, form, old, clear), box = h('section', { id: 'note', 'aria-label': '便利貼' }, head, body);
   const fill = (into, items) => items.forEach((n, i) => { if (!rows.has(n.id)) rows.set(n.id, row(n.id)); const r = rows.get(n.id); r.set(n); if (into.children[i] !== r.el) into.insertBefore(r.el, into.children[i] || null); });
   const draw = () => {
-    if (moving) return; const t = todo(), d = done();
+    if (moving) return; const t = todos(), d = done();
     for (const [id, r] of rows) if (!S.notes.has(id)) { r.el.remove(); rows.delete(id); }
     fill(list, t); fill(old, d);
-    info.textContent = t.length ? `還有 ${t.length} 件${open ? '' : '｜' + t[0].text}` : d.length ? '都做完了' : '記下發文以外的事';
+    info.textContent = t.length ? `還有 ${t.length} 件${open ? '' : `｜${t[0].date ? md(t[0].date) + ' ' : ''}${t[0].text}`}` : d.length ? '都做完了' : '記下發文以外的事';
     body.hidden = !open; box.classList.toggle('open', open); head.setAttribute('aria-expanded', String(open));
     clear.hidden = !d.length; clear.textContent = `清掉已完成（${d.length}）`;
   };
@@ -271,10 +305,10 @@ function noteBoard() {
   const carry = y => { const next = [...list.children].find(c => c !== moving && (r => y < r.top + r.height / 2)(c.getBoundingClientRect())); if (moving.nextElementSibling !== (next || null)) list.insertBefore(moving, next || null); };
   const drop = ok => {
     const el = moving, id = el.dataset.note, at = e => S.notes.get(e?.dataset.note)?.order, a = at(el.previousElementSibling), b = at(el.nextElementSibling); el.classList.remove('moving'); moving = null;
-    const order = a == null ? (b ?? 1) - 1 : b == null ? a + 1 : (a + b) / 2, moved = todo().map(n => n.id).join() !== [...list.children].map(e => e.dataset.note).join();
+    const order = a == null ? (b ?? 1) - 1 : b == null ? a + 1 : (a + b) / 2, moved = todos().map(n => n.id).join() !== [...list.children].map(e => e.dataset.note).join();
     if (ok && moved) save(id, { order }); draw();
   };
-  const grab = e => { const el = e.target.closest('.nrow'); return el && el.parentNode === list && !e.target.closest('label,.ib,form') ? el : null; };
+  const grab = e => { const el = e.target.closest('.nrow'); return el && el.parentNode === list && !e.target.closest('label,.ib,.ndate,form') ? el : null; };
   list.addEventListener('touchstart', e => {
     const el = grab(e); if (!el || e.touches.length > 1 || moving) return; const t0 = e.touches[0], node = e.target, timer = setTimeout(() => lift(el), 380);
     const mv = ev => { const t = ev.touches[0]; if (moving) { ev.preventDefault(); carry(t.clientY); } else if (Math.hypot(t.clientX - t0.clientX, t.clientY - t0.clientY) > 9) end(); };
@@ -302,6 +336,7 @@ function renderPanel() {
   if (built !== key) { build(panel); built = key; }
   const n = D.diffDays(S.day, S.today);
   $('#dayTitle').replaceChildren(D.short(S.day), h('small', {}, n === 0 ? '今天' : n === 1 ? '明天' : n > 0 ? `${n} 天後` : `${-n} 天前`));
+  const tasks = dayTasks(S.day); $('#tasks').hidden = !tasks.length; $('#tasks').replaceChildren(...tasks);
   $('#tabs').replaceChildren(...list.map(p => h('button', { class: 'tab' + (progress(p).ok ? ' done' : ''), role: 'tab', 'aria-selected': String(p.id === S.post), vars: tone(seriesOf(p)?.color), onclick: () => { flush(); S.post = p.id; render(); } }, h('b', {}, tag(p.platform)), nameOf(p), progress(p).ok && h('span', { class: 'prog ok', role: 'img', 'aria-label': '全部完成' }, icon('check')))));
   const hid = onAll(S.day).filter(p => !seen(p));
   $('#others').hidden = !hid.length;
@@ -315,7 +350,7 @@ function build(panel) {
   const add = h('div', { class: 'add' }, h('span', {}, p ? '這天再加一則' : '這天還沒有安排，要發什麼？'), h('div', {}, shownPlats().map(([k, v]) => { const t = timeFor(k, S.day); return h('button', { class: 'btn', onclick: () => create(k) }, h('b', {}, tag(k)), TAG[k] ? t : v); })));
   panel.replaceChildren(
     h('header', {}, h('h2', { id: 'dayTitle' }), h('button', { class: 'ib', 'aria-label': '關閉', onclick: closeDay }, icon('close'))),
-    h('div', { id: 'tabs', role: 'tablist' }), h('p', { id: 'others', hidden: true }),
+    h('div', { id: 'tasks', role: 'group', 'aria-label': '當天待辦', hidden: true }), h('div', { id: 'tabs', role: 'tablist' }), h('p', { id: 'others', hidden: true }),
     h('div', { class: 'body' }, p && editor(id), add));
 }
 function textField(el, id, key) {
@@ -389,9 +424,7 @@ function editor(id) {
     onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); e.target.blur(); } },
     onchange: () => { const d = D.parseDate(date.value); if (d) go(d); else err.textContent = '看不懂這個日期。可以輸入 1/1、0101 或 2027/1/1。'; } });
   sync.push(p => { if (document.activeElement !== date && !err.textContent) date.value = D.slash(p.date); });
-  const drawCal = () => { older(calMonth); cal.replaceChildren(
-    h('div', { class: 'mh' }, h('button', { class: 'ib', 'aria-label': '上個月', onclick: () => { calMonth = D.addMonths(calMonth, -1); drawCal(); } }, icon('left')), h('span', {}, calMonth.replace('-', ' 年 ').replace(' 0', ' ') + ' 月'), h('button', { class: 'ib', 'aria-label': '下個月', onclick: () => { calMonth = D.addMonths(calMonth, 1); drawCal(); } }, icon('right'))),
-    h('div', { class: 'mg' }, D.WEEK.map(w => h('i', {}, w)), D.monthDays(calMonth).map(d => h('button', { class: (d.startsWith(calMonth) ? '' : 'out ') + (d === cur().date ? 'on ' : '') + (on(d).length ? 'has' : ''), 'aria-label': D.short(d), onclick: () => { cal.hidden = true; go(d); } }, +d.slice(8))))); };
+  const drawCal = () => { older(calMonth); cal.replaceChildren(...monthGrid(calMonth, cur().date, d => on(d).length, d => { cal.hidden = true; go(d); }, n => { calMonth = D.addMonths(calMonth, n); drawCal(); })); };
   const pick = h('button', { class: 'btn', 'aria-label': '選日期', onclick: () => { cal.hidden = !cal.hidden; calMonth = cur().date.slice(0, 7); if (!cal.hidden) drawCal(); } }, icon('cal'));
   const time = h('input', { id: 'f-time', type: 'time', onchange: () => patch(id, { time: time.value }) });
   sync.push(p => { if (document.activeElement !== time) time.value = p.time || ''; });
@@ -533,7 +566,7 @@ function clean(v) {
   const posts = v.posts.map(p => { if (!/^[\w-]{1,80}$/.test(p.id) || !/^\d{4}-\d\d-\d\d$/.test(p.date) || !D.valid(...D.parts(p.date))) throw 0; return { id: p.id, date: p.date, time: /^\d\d:\d\d$/.test(p.time) ? p.time : '', platform: Object.hasOwn(PLAT, p.platform) ? p.platform : 'G', series: str(p.series), summary: str(p.summary), caption: str(p.caption), notes: str(p.notes), done: sub(p.done), skip: sub(p.skip), createdAt: +p.createdAt || 0, deletedAt: +p.deletedAt || null,
     ...(Array.isArray(p.texts) && p.texts.length && { texts: p.texts.map((b, i) => ({ id: str(b?.id) || 'b' + i, name: str(b?.name), text: str(b?.text) })) }) }; });
   const series = Array.isArray(v.series) ? v.series.filter(s => str(s?.id) && /^#[0-9a-f]{6}$/i.test(s.color)).map(s => ({ id: s.id, name: str(s.name), color: s.color, ...(Array.isArray(s.keys) && { keys: s.keys.map(str).filter(Boolean) }) })) : [];
-  const notes = (Array.isArray(v.notes) ? v.notes : []).filter(n => /^[\w-]{1,80}$/.test(n?.id) && str(n.text)).map(n => ({ id: n.id, text: n.text, done: n.done === true, doneAt: +n.doneAt || 0, order: +n.order || 0, createdAt: +n.createdAt || 0 }));
+  const notes = (Array.isArray(v.notes) ? v.notes : []).filter(n => /^[\w-]{1,80}$/.test(n?.id) && str(n.text)).map(n => ({ id: n.id, text: n.text, done: n.done === true, doneAt: +n.doneAt || 0, order: +n.order || 0, createdAt: +n.createdAt || 0, ...(n.date !== undefined && { date: /^\d{4}-\d\d-\d\d$/.test(n.date) && D.valid(...D.parts(n.date)) ? n.date : null }) }));
   return { posts, series, notes };
 }
 async function bring(v) {
@@ -602,7 +635,7 @@ function shell() {
     h('div', { id: 'shade', onclick: closeDay }), h('aside', { id: 'panel', 'aria-label': '當日內容' }));
   bindDrag($('#grid')); if (wide() && !S.day) S.day = S.today; built = null; render();
 }
-function receive(v) { S.notes = new Map((v.notes || []).map(n => [n.id, n])); S.posts = new Map(v.posts.map(p => [p.id, p])); S.series = seriesFrom(v.series); S.seriesReady = v.seriesReady ?? true; S.status = v.status; S.ready = v.ready; render(); }
+function receive(v) { S.notes = readNotes(v.notes); S.posts = new Map(v.posts.map(p => [p.id, p])); S.series = seriesFrom(v.series); S.seriesReady = v.seriesReady ?? true; S.status = v.status; S.ready = v.ready; render(); }
 function login() {
   const msg = h('p', { class: 'err', role: 'alert' }), mail = h('input', { id: 'l-mail', type: 'email', autocomplete: 'username', required: true }), pw = h('input', { id: 'l-pw', type: 'password', autocomplete: 'current-password', required: true });
   const go = h('button', { class: 'btn main' }, '登入');

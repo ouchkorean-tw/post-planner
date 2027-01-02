@@ -103,3 +103,11 @@ export function parseQuick(text, series, t = now(), merged = []) {
     return (platforms.length ? platforms : [null]).map(platform => ({ seg: i, ...r, platform, time: time || timeFor(platform, r.date), auto: !time, done: [...r.done] }));
   });
 }
+
+// 便利貼：日期寫在最前面或最後面才算，免得「整理 12/31 的發票」被當成期限
+export function noteDate(text, t = now()) {
+  const all = text.trim(), d = findDate(flat(all), t), end = d && d.at + d.len;
+  if (!d || (d.at > 0 && end < all.length)) return { text: all, date: null };
+  const rest = (d.at ? all.slice(0, d.at) : all.slice(end)).replace(/^[\s,，、。:：-]+|[\s,，、:：-]+$/g, '').replace(/^(?:之前|以前|前(?!往|面|台|後))[\s,，]*(?=.)/, '');
+  return rest ? { text: rest, date: d.date } : { text: all, date: null };
+}
